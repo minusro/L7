@@ -376,14 +376,15 @@ static uint32_t itemKey(int k) {
 // SAMPLES"), and after that's gone, DELETE UNUSED SAMPLES again; opening the
 // popup: DELETE first.
 #if M8_MODEL == 2
-// The Model:02: AUDIO IN at the bottom, under MONITOR AUDIO IN (where the
-// input comes from, then whether it's heard), the on/off settings an item up
+// The Model:02: AUDIO IN at the bottom, MIC GAIN over it (A or B: 6 dB up,
+// round), then MONITOR AUDIO IN (where the input comes from, how loud the
+// mic is, whether the input's heard), the on/off settings an item up
 // (item i: setting i - SET_FIRST). A or B steps it AUTO, LINE, MIC; in AUTO
 // it says which it's on now.
-static const char *const SET_LABELS[SETTING_COUNT + 2] = {"AUDIO IN", "MONITOR AUDIO IN", "PLAY NEWLY RECORDED", "SELECT NEXT FREE TRACK",
+static const char *const SET_LABELS[SETTING_COUNT + 3] = {"AUDIO IN", "MIC GAIN", "MONITOR AUDIO IN", "PLAY NEWLY RECORDED", "SELECT NEXT FREE TRACK",
                                                           "EMPTY PROJECT CLICK", "DELETE UNUSED SAMPLES"};
-static constexpr int SET_AUDIO_IN = 0, SET_FIRST = 1;
-static constexpr int SET_ITEMS = SETTING_COUNT + 2, SET_PITCH = 10, SET_REMOVE = SETTING_COUNT + 1;
+static constexpr int SET_AUDIO_IN = 0, SET_MIC_GAIN = 1, SET_FIRST = 2;
+static constexpr int SET_ITEMS = SETTING_COUNT + 3, SET_PITCH = 10, SET_REMOVE = SETTING_COUNT + 2;
 static const char *audioInLabel() {
   if (audioIn() == AUDIO_IN_LINE) return "LINE";
   if (audioIn() == AUDIO_IN_MIC) return "MIC";
@@ -474,7 +475,7 @@ FLASHMEM static void drawSettings(bool whole) {
   uint32_t key = setSel | (uint32_t)frame << 8;
   for (int i = 0; i < SETTING_COUNT; i++) key |= (uint32_t)setting(i) << (3 + i);
 #if M8_MODEL == 2
-  key ^= (uint32_t)(audioIn() * 2 + micIsInput + 1) * 0x9E3779B1u;   // (AUDIO IN, and AUTO's input now)
+  key ^= (uint32_t)(audioIn() * 2 + micIsInput + 1 + micGainDb() * 8) * 0x9E3779B1u;   // (AUDIO IN, and AUTO's input now)
 #endif
   key ^= (uint32_t)(removedCount + 1) * 2654435761u ^ (uint32_t)(removingPct + 2) * 40503u ^ (uint32_t)defragItem << 31;
   if (key == shownKey) return;
@@ -516,8 +517,10 @@ FLASHMEM static void drawSettings(bool whole) {
       }
       drawText(s.x * PX, s.y * PX, i == SET_REMOVE ? commandLabel() : SET_LABELS[i], sel ? INK : LIGHT, DIM);
 #if M8_MODEL == 2
-      if (i == SET_AUDIO_IN) {                     // (its value: always as a setting that's on)
-        const char *v = audioInLabel();
+      if (i == SET_AUDIO_IN || i == SET_MIC_GAIN) {   // (their values: always as a setting that's on)
+        char gain[8];
+        snprintf(gain, sizeof gain, "%d DB", micGainDb());
+        const char *v = i == SET_MIC_GAIN ? gain : audioInLabel();
         drawText((x + w) * PX - textWidth(v), s.y * PX, v, sel ? INK : LIGHT, DIM);
         continue;
       }
@@ -597,6 +600,7 @@ FLASHMEM void menuSettingsAct() {
   } else {
 #if M8_MODEL == 2
     if (setSel == SET_AUDIO_IN) setAudioIn((audioIn() + 1) % AUDIO_IN_COUNT);   // AUTO, LINE, MIC, round
+    else if (setSel == SET_MIC_GAIN) stepMicGain();
     else setSetting(setSel - SET_FIRST, !setting(setSel - SET_FIRST));
 #else
     setSetting(setSel, !setting(setSel));

@@ -8,7 +8,7 @@
 // line input until it has been silent for lineGateHoldMs (the same rule that
 // takes it out of the mix while USB audio comes in), then the mic; while on
 // the mic, a peek at the line input every PEEK_EVERY_MS (PEEK_MS long), back
-// to it as soon as one hears anything. A cable plugged into a silent source
+// to it as soon as one hears something that goes on. A cable plugged into a silent source
 // counts as nothing plugged in.
 //
 // The engine (engine.h inputSource) takes it from there: the mic recorded
@@ -26,32 +26,51 @@
 #include "app.h"
 #include "ui.h"
 #include <Audio.h>
+#include <Wire.h>
 
 extern AudioControlSGTL5000 codec;
 
 namespace micinput {
 
-constexpr uint8_t SETTLE_BLOCKS = 12;               // the codec's input left out after a switch (~35 ms)
-constexpr uint32_t PEEK_EVERY_MS = 1000;            // while on the mic (AUTO): how often the line input is checked,
-constexpr uint32_t PEEK_MS = 120;                   // for how long (its settling included)
+constexpr uint8_t MIC_SETTLE = 12, LINE_SETTLE = 42;  // the codec's input left out after a switch, in blocks: ~35 ms, ~120 ms (a
+                                                    // Model:02's line input read clean 100 ms after the mic; at 35 ms its
+                                                    // settling passed for something playing, and AUTO went to and fro)
+constexpr uint32_t PEEK_EVERY_MS = 2000;            // while on the mic (AUTO): how often the line input is checked,
+constexpr uint32_t PEEK_MS = 190;                   // for how long (its settling included),
+constexpr uint32_t CONFIRM_MS = 70;                 // and, something heard, how much longer: it has to go on
 constexpr uint32_t BAR_CLEAR_MS = 250;              // and never this close to a bar line, either side
+constexpr uint32_t WATCH_MS = 250;                  // on the line input: how often the codec is seen to be on it
 
 inline bool onMic = false;                          // the mic is the input (a peek still counts as on it)
-inline bool peeking = false;
-inline uint32_t peekAt = 0, nextPeekAt = 0;
+inline bool peeking = false, confirming = false;
+constexpr uint32_t RETRY_MS = 100;                  // a switch that failed: how long until it's tried again
+inline uint32_t peekAt = 0, nextPeekAt = 0, watchedAt = 0, retryAt = 0;
+inline int gainSet = 0;                             // the mic's gain as the codec has it
 
-// The codec to an input, its settling left out first.
-inline void codecTo(uint8_t source) {
-  inputHold = SETTLE_BLOCKS;
-  inputSource = source;
-  if (source == INPUT_MIC) {                        // the stock Model:02's: +30 dB preamp, bias on, +12 dB ADC gain
-    codec.inputSelect(AUDIO_INPUT_MIC);
-    codec.micGain(30);
-    codec.lineInLevel(8, 8);
-  } else {                                          // the line input as L7 has always set it
-    codec.inputSelect(AUDIO_INPUT_LINEIN);
-    codec.lineInLevel(5);
+// Is the codec on the mic? Its own register (CHIP_ANA_CTRL bit 2: the line
+// input), read back. 1 or 0; -1: no answer.
+inline int codecOnMic() {
+  Wire.beginTransmission(0x0A);
+  Wire.write(0x00);
+  Wire.write(0x24);
+  if (Wire.endTransmission(false) != 0 || Wire.requestFrom(0x0A, 2) != 2) return -1;
+  const int hi = Wire.read(), lo = Wire.read();
+  return ((hi << 8 | lo) & 4) ? 0 : 1;
+}
+
+// The codec switched, and seen to be: a write that fails now and then left it
+// on the mic with the engine taking it for the line input, and monitoring it
+// (feedback, until a reset). False: it may be on either.
+inline bool codecTo(bool mic) {
+  for (int i = 0; i < 4; i++) {
+    const bool sent = mic ? codec.inputSelect(AUDIO_INPUT_MIC) && codec.micGain(micGainDb())
+                          : codec.inputSelect(AUDIO_INPUT_LINEIN) && codec.lineInLevel(5);   // (the line input as L7 has always set it)
+    if (sent && codecOnMic() == (mic ? 1 : 0)) return true;
+    delayMicroseconds(200);
   }
+  retryAt = millis() + RETRY_MS;
+  Serial.printf("codec: not switched to the %s\n", mic ? "mic" : "line input");
+  return false;
 }
 
 // Nothing recording, or about to.
@@ -66,20 +85,30 @@ inline bool barClear() {
   const uint64_t bar = (uint64_t)spb * BEATS_PER_BAR;
   const uint64_t into = (uint64_t)(((beat % BEATS_PER_BAR) + BEATS_PER_BAR) % BEATS_PER_BAR) * spb + transport.sampleInBeat;
   const uint64_t clear = (uint64_t)(BAR_CLEAR_MS * AUDIO_SAMPLE_RATE_EXACT / 1000);
-  const uint64_t peek = (uint64_t)(PEEK_MS * AUDIO_SAMPLE_RATE_EXACT / 1000);
+  const uint64_t peek = (uint64_t)((PEEK_MS + CONFIRM_MS) * AUDIO_SAMPLE_RATE_EXACT / 1000);
   return into >= clear && bar - into >= clear + peek;
 }
 
+// The engine monitors the codec only as INPUT_LINE, so it's called that last,
+// once the codec is on the line input, and the mic first.
 inline void toMic() {
   onMic = true;
   peeking = false;
-  codecTo(INPUT_MIC);
+  inputHold = MIC_SETTLE;
+  inputSource = INPUT_MIC;
+  gainSet = codecTo(true) ? micGainDb() : 0;         // (0: failed, tried again: RETRY_MS)
+  inputHold = MIC_SETTLE;
   nextPeekAt = millis() + PEEK_EVERY_MS;
 }
 inline void toLine() {
-  onMic = false;
+  inputSource = INPUT_MIC;                          // (not heard meanwhile)
   peeking = false;
-  codecTo(INPUT_LINE);
+  onMic = true;
+  gainSet = 0;
+  if (!codecTo(false)) return;                      // (tried again: RETRY_MS)
+  inputHold = LINE_SETTLE;
+  inputSource = INPUT_LINE;
+  onMic = false;
 }
 
 }  // namespace micinput
@@ -89,28 +118,47 @@ inline void micInputService() {
   using namespace micinput;
   const int mode = audioIn();
   const uint32_t now = millis();
+  if (!onMic && now - watchedAt >= WATCH_MS) {      // on the line input: still, says the codec? (recording too: the mic must never be heard)
+    watchedAt = now;
+    if (codecOnMic() == 1) {
+      Serial.println("codec: on the mic, not the line input: switched back");
+      toLine();
+    }
+  }
   if (peeking) {                                    // a peek: a recording wanted meanwhile cuts it short
-    if (!idle()) {
+    if (!idle() || mode != AUDIO_IN_AUTO) {
       toMic();
-    } else if (now - peekAt >= PEEK_MS) {
-      if (peekPeak >= lineGateLevel && mode == AUDIO_IN_AUTO) {   // something playing into the line input: on it
+    } else if (now - peekAt >= (confirming ? PEEK_MS + CONFIRM_MS : PEEK_MS)) {
+      if (peekPeak < lineGateLevel) {
+        toMic();
+      } else if (!confirming) {                     // something: it has to go on (a click, or the switch settling, doesn't)
+        confirming = true;
+        peekPeak = 0;
+      } else if (codecOnMic() == 0) {               // playing into the line input: on it (the codec on it already, settled)
         onMic = false;
         peeking = false;
-        inputSource = INPUT_LINE;                   // (the codec on it already, settled)
+        inputSource = INPUT_LINE;
       } else {
         toMic();
       }
     }
-  } else if (idle()) {                              // (the codec switched only between recordings)
+  } else if (idle() && (int32_t)(now - retryAt) >= 0) {                              // (the codec switched only between recordings)
     const uint32_t quietMs = (uint32_t)((uint64_t)lineQuietBlocks * AUDIO_BLOCK_SAMPLES * 1000 / AUDIO_SAMPLE_RATE_EXACT);
     const bool wantMic = mode == AUDIO_IN_MIC || (mode == AUDIO_IN_AUTO && (onMic || quietMs >= lineGateHoldMs));
-    if (wantMic && !onMic) toMic();
+    if (wantMic && (!onMic || gainSet != micGainDb())) toMic();   // (or its gain changed, or the last switch failed)
     else if (!wantMic && onMic) toLine();
     else if (onMic && mode == AUDIO_IN_AUTO && (int32_t)(now - nextPeekAt) >= 0 && barClear()) {
       peeking = true;                               // a peek at the line input: anything playing into it?
-      peekAt = now;
-      peekPeak = 0;
-      codecTo(INPUT_PEEK);
+      confirming = false;
+      inputHold = LINE_SETTLE;
+      inputSource = INPUT_PEEK;
+      if (codecTo(false)) {
+        inputHold = LINE_SETTLE;
+        peekPeak = 0;
+        peekAt = millis();
+      } else {
+        toMic();
+      }
     }
   }
   micIsInput = onMic;

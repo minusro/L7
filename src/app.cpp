@@ -116,6 +116,12 @@ void setAudioIn(int which) {
   audioInSetting = which;
   changedMs = millis();
 }
+static int micGainSetting = MIC_GAIN_DEFAULT, savedMicGain = MIC_GAIN_DEFAULT;
+int micGainDb() { return micGainSetting; }
+void stepMicGain() {
+  micGainSetting = micGainSetting >= MIC_GAIN_MAX ? MIC_GAIN_MIN : micGainSetting + MIC_GAIN_STEP;
+  changedMs = millis();
+}
 #endif
 
 // ---- Session (tempo, master volume, the loaded project, the selection: the
@@ -144,6 +150,7 @@ FLASHMEM void beginSession() {
   applySettings();
 #if M8_MODEL == 2
   audioInSetting = savedAudioIn = s.audioIn >= 0 && s.audioIn < AUDIO_IN_COUNT ? s.audioIn : AUDIO_IN_AUTO;
+  micGainSetting = savedMicGain = s.micGain >= MIC_GAIN_MIN && s.micGain <= MIC_GAIN_MAX ? s.micGain - s.micGain % MIC_GAIN_STEP : MIC_GAIN_DEFAULT;
 #endif
   seenPages = savedSeenPages = (uint16_t)s.helpSeen;
   shownPage = savedShownPage = s.helpPage;
@@ -171,7 +178,7 @@ static bool sessionDirty() {
          memcmp(syncOffsetMs, savedOffsets, sizeof savedOffsets) || memcmp(touchedSample, savedTouched, sizeof savedTouched) ||
          midiOctave(0) != savedOctaves[0] || midiOctave(1) != savedOctaves[1] || audioFollowOctave() != savedOctaves[2]
 #if M8_MODEL == 2
-         || audioInSetting != savedAudioIn
+         || audioInSetting != savedAudioIn || micGainSetting != savedMicGain
 #endif
          ;
 }
@@ -191,6 +198,7 @@ FLASHMEM static void writeSession() {
   for (int i = 0; i < SETTING_COUNT; i++) s.settings[i] = savedSettings[i] = settings[i];
 #if M8_MODEL == 2
   s.audioIn = savedAudioIn = audioInSetting;
+  s.micGain = savedMicGain = micGainSetting;
 #endif
   s.helpSeen = savedSeenPages = seenPages;
   s.helpPage = savedShownPage = shownPage;

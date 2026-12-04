@@ -235,6 +235,7 @@ struct Session {
   uint32_t touched[12] = {};                       // each project's sample last stepped to or recorded (0: none; touchedSample())
 #if M8_MODEL == 2
   int audioIn = 0;                                 // the Model:02's AUDIO IN (app.h: AUTO, LINE, MIC)
+  int micGain = 0;                                 // and its MIC GAIN, dB (0: not saved yet, app.h's default)
 #endif
 };
 Session loadSession();

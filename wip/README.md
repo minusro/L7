@@ -27,41 +27,32 @@ It doesn't touch the SD card.
 
 SHA-256: `0a7162aa966526dd8359ed9ccd933d66188bc9ec4edd5ff811930a51e0de499e`
 
-## `L7-M8-Model02-mic-2026-11-06.hex` — L7 with the built-in mic, Model:02 only
+## `L7-M8-Model02-mic-2026-12-04.hex` — L7 with the built-in mic, Model:02 only
 
-L7 using the Model:02's built-in mic when nothing is playing into LINE IN.
-**Run the diagnostic above first** if you can: it tells me whether the
-Model:02 can sense a cable in LINE IN, which this build can't yet - it
-guesses from silence (below).
+L7 using the Model:02's built-in mic when nothing is playing into LINE IN. It
+replaces the 2026-11-06 build, which could start playing the mic through the
+speaker (feedback) until a reset: don't use that one.
 
-What's new, all in the menu's **SETTINGS**: **AUDIO IN**, at the bottom,
-pressed to step through **AUTO**, **LINE** and **MIC**.
+In the menu's **SETTINGS**, from the bottom up:
 
-- **AUTO** (the default): the line input, and the mic once the line input has
-  been silent for about 2 seconds between recordings. While on the mic it
-  listens to the line input for a moment every second or so, and goes back to
-  it as soon as anything is playing. It reads `AUTO: LINE` or `AUTO: MIC`.
-- **LINE** and **MIC** force one or the other.
-- The mic is **recorded but never heard**. A resampling leaves it out.
-- USB audio from a computer is still heard, and recorded together with the mic.
-- When the mic is the input, the track you'd record on shows a **mic in its
-  button**: grey on the selected empty track, green while it records.
+- **AUDIO IN**: **AUTO** (the default: the line input, and the mic once the line
+  input has been silent for about 2 seconds), **LINE** or **MIC**. AUTO reads
+  `AUTO: LINE` or `AUTO: MIC`.
+- **MIC GAIN**: 12 to 42 dB, 6 dB a press. 30 at first; the last build was at 42.
 
-Please try, and tell me what happens:
+The mic is recorded but never heard, and a resampling leaves it out.
 
-1. With **nothing in LINE IN**: open SETTINGS and watch AUDIO IN go from
-   `AUTO: LINE` to `AUTO: MIC` within a few seconds. If it never does, or keeps
-   flipping, say so - and send the diagnostic's photos.
-2. Close the menu, select an empty track: its button shows a mic. Press EDIT,
-   talk or clap: you shouldn't hear yourself. Stop, play it back: you should.
-3. **Plug in a source and play it**: within a second or two you hear it,
-   AUDIO IN reads `AUTO: LINE`, the empty track shows its number again, and
-   recording takes the line input.
-4. **Resample** (OPT+EDIT) with the mic as the input: the mic isn't in it.
-5. With **USB audio** playing from a computer and nothing in LINE IN: you hear
-   the computer; a recording has the computer and the mic.
-6. Set AUDIO IN to **LINE**, then **MIC**: each sticks, whatever's plugged in.
-7. If a recording from the mic starts with a gap or a click, or anything above
-   doesn't match, tell me which step.
+Please try, and say which step doesn't match:
 
-SHA-256: `055321802ef09f5bee03f5d1c1d063978f8807aca1be8656b16725fd4de9943e`
+1. With **nothing in LINE IN**: AUDIO IN goes to `AUTO: MIC` within a few seconds
+   and **stays there**.
+2. **No headphones in**, left alone for 5 minutes or more: no feedback. Then use
+   it for a while: none either. Reset it: no burst of feedback.
+3. Record the mic on the **first** track, then on others: each has it.
+4. Find the **MIC GAIN** that suits talking near the M8.
+5. **Play a source into LINE IN**: within 2 or 3 seconds you hear it and AUDIO IN
+   reads `AUTO: LINE`.
+6. Metronome: in a new project it clicks until the first loop is complete, then
+   stops. OPT+EDIT on the bottom row turns it on for good. Does it still stop?
+
+SHA-256: `155a1394e2ced0c4a19e247643124a996b8940f2b172c756c64a2acef0bba6a7`

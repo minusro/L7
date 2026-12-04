@@ -54,6 +54,11 @@ void setSetting(int which, bool on);
 enum { AUDIO_IN_AUTO, AUDIO_IN_LINE, AUDIO_IN_MIC, AUDIO_IN_COUNT };
 int audioIn();
 void setAudioIn(int which);
+// MIC GAIN (the settings popup, above AUDIO IN; saved with the session): the
+// mic's, in dB, MIC_GAIN_STEP apart, round. (The stock firmware's: 42.)
+constexpr int MIC_GAIN_MIN = 12, MIC_GAIN_MAX = 42, MIC_GAIN_STEP = 6, MIC_GAIN_DEFAULT = 30;
+int micGainDb();
+void stepMicGain();
 #endif
 // The help pages (the menu's HELP, ui_help.cpp): those seen (a bit each, the
 // first page bit 0) and the one last shown (0: the title page), saved with

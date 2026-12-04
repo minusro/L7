@@ -193,6 +193,9 @@ static void reloadFromCard() {
 FLASHMEM void setup() {
   Serial.begin(115200);
   if (CrashReport) Serial.print(CrashReport);
+#if M8_MODEL == 2
+  inputMonitored = false;                            // (a reset leaves the codec as it was, maybe on the mic: not heard until it's set up; beginSession() has the setting)
+#endif
   AudioMemory(12);
 #if defined(AUDIO_UAC2)                            // USB audio (the patched USB type, usb_audio_l7): a computer's audio mixed into
   usbAudioRead = [](uint32_t *frames) { return usb_audio_rx_block(frames) != 0; };   // the input, the mix and the tracks to it
@@ -204,6 +207,9 @@ FLASHMEM void setup() {
   for (int i = 0; i < 6 && !codec.enable(); i++) delay(10);
   codec.inputSelect(AUDIO_INPUT_LINEIN);
   codec.lineInLevel(5);
+#if M8_MODEL == 2
+  micinput::toLine();                                // (seen to be on the line input)
+#endif
   codec.volume(0.6f);
 #if M02_DIAG
   m02Diag();                                         // (a diagnostic build: src/m02_diag.h. Never returns)

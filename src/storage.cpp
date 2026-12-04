@@ -1849,6 +1849,7 @@ FLASHMEM Session loadSession() {
     else if (!strncmp(line, "emptyclick=", 11)) s.settings[3] = strtol(line + 11, nullptr, 10) != 0;
 #if M8_MODEL == 2
     else if (!strncmp(line, "audioin=", 8)) s.audioIn = (int)strtol(line + 8, nullptr, 10);
+    else if (!strncmp(line, "micgain=", 8)) s.micGain = (int)strtol(line + 8, nullptr, 10);
 #endif
     else if (!strncmp(line, "helpseen=", 9)) s.helpSeen = (int)strtol(line + 9, nullptr, 10) & 0xFFFF;
     else if (!strncmp(line, "octaves=", 8)) {   // (three numbers, a comma between)
@@ -1884,7 +1885,7 @@ FLASHMEM void saveSession(const Session &s) {
            s.menu, s.playing ? 1 : 0, s.row, s.cell, s.metro, s.follow ? 1 : 0, s.offsets[0], s.offsets[1], s.offsets[2]);
   f.printf("monitor=%d\nplaynew=%d\nnextfree=%d\nemptyclick=%d\n", s.settings[0], s.settings[1], s.settings[2], s.settings[3]);
 #if M8_MODEL == 2
-  f.printf("audioin=%d\n", s.audioIn);
+  f.printf("audioin=%d\nmicgain=%d\n", s.audioIn, s.micGain);
 #endif
   f.printf("helpseen=%d\nhelppage=%d\n", s.helpSeen, s.helpPage);
   f.printf("octaves=%d,%d,%d\n", s.octaves[0], s.octaves[1], s.octaves[2]);
