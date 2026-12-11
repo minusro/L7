@@ -924,12 +924,15 @@ FLASHMEM static void onKeys(uint8_t keys, uint8_t pressed, bool repeat) {   // (
         if (pressed & m8::BTN_UP) setTempo(tenths / 10 + 1);
         if (pressed & m8::BTN_DOWN) setTempo((tenths + 9) / 10 - 1);
       } else if (onClock) {                          // the master volume (UP/DOWN) and the transpose (LEFT/RIGHT), a step at a time
-        if (pressed & (m8::BTN_UP | m8::BTN_DOWN)) clockTransposeView = false;   // (each shown as it's changed)
-        if (pressed & (m8::BTN_LEFT | m8::BTN_RIGHT)) clockTransposeView = true;
+        if (pressed & (m8::BTN_UP | m8::BTN_DOWN)) clockTransposeView = false;   // (the volume shown, and stepped)
         if (pressed & m8::BTN_DOWN) stepMasterVolume(-1);
         if (pressed & m8::BTN_UP) stepMasterVolume(1);
-        if (pressed & m8::BTN_LEFT) stepTranspose(-1);   // (a semitone; stopping at -12 / +12)
-        if (pressed & m8::BTN_RIGHT) stepTranspose(1);
+        if ((pressed & (m8::BTN_LEFT | m8::BTN_RIGHT)) && !clockTransposeView) {
+          clockTransposeView = true;                 // (not shown yet: this press only shows it)
+        } else {
+          if (pressed & m8::BTN_LEFT) stepTranspose(-1);   // (a semitone; stopping at -12 / +12)
+          if (pressed & m8::BTN_RIGHT) stepTranspose(1);
+        }
       }
     } else if ((pressed & (m8::BTN_UP | m8::BTN_DOWN)) && !recordingOn(selected) && recordQueued() != selected &&
                (keys & m8::BTN_EDIT) && editAfterOpt && hasClip(selected)) {

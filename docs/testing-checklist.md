@@ -29,8 +29,8 @@ checked, or turn it into a fix.
   simulator (a 440 Hz loop at ±1, +7, -5, ±12 semitones, at 96, 120 and
   150 BPM: the right pitch, level within 7 %, no clicks; each project its own
   transpose) and the clock cell in the UI preview. On the M8: B held on the
-  clock cell shows the volume; B+RIGHT / B+LEFT step the transpose and show
-  it ("+2 DM Bm"), stopping at ±12; B+UP/DOWN back to the volume (and step
+  clock cell shows the volume; B+RIGHT / B+LEFT show the transpose ("+2 DM
+  Bm") without changing it, then step it while shown, stopping at ±12; B+UP/DOWN back to the volume (and step
   it); B let go: the clock. Another project: its own transpose; after a power
   cycle, kept. The master balance gone (always centred), an older project
   that was panned comes in centred. Listen for: aliasing going up (grains
