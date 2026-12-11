@@ -141,6 +141,16 @@ sound is made differently (engine.cpp `stretchSample()`):
   30 times dearer, ~44 %, single blocks over 100 %: the card timing out).
 * The Live Set export warps the clips in Complex mode (`WarpMode 4`), the
   same: their own pitch at Live's tempo.
+* Transpose (branch `transpose`; B+LEFT/RIGHT on the clock cell, each project's own; engine.h `transpose()`, `pitchRatio`
+  = 2^(semitones/12)): each new grain is read at that speed (`grainRate`,
+  interpolated between frames), centred on the playhead as ever (its start
+  `(speed - rate) * STRETCH_HOP` from it), the search and its lags in output
+  samples (the frames compared `rate` apart, `frameAtF()`); grains playing
+  keep the rate they began with, so a change is heard from the next grain.
+  At 1 everything is as before, frame for frame. An octave up a grain reads
+  ~1050 frames behind the playhead at the tempo recorded, ~1420 at a
+  quarter: `STRETCH_HISTORY` 2048 on the branch. Not transposed: the input,
+  the click, the Ableton export, the waveforms; resampling records it as heard.
 
 ## Fine rotate
 

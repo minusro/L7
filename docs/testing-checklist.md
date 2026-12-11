@@ -17,6 +17,23 @@ checked, or turn it into a fix.
   the logo. A file the Mac copied leaves `._name.wav` next to it: skipped, but
   check it isn't left behind confusing anything. On a FAT32 card and exFAT.
 
+- [ ] **Transpose (branch `transpose`, 2026-12-11).** Checked in the
+  simulator (a 440 Hz loop at ±1, +7, -5, ±12 semitones, at 96, 120 and
+  150 BPM: the right pitch, level within 7 %, no clicks; each project its own
+  transpose) and the clock cell in the UI preview. On the M8: B held on the
+  clock cell shows the volume; B+RIGHT / B+LEFT step the transpose and show
+  it ("+2 DM Bm"), stopping at ±12; B+UP/DOWN back to the volume (and step
+  it); B let go: the clock. Another project: its own transpose; after a power
+  cycle, kept. The master balance gone (always centred), an older project
+  that was panned comes in centred. Listen for: aliasing going up (grains
+  read faster, no filter), drums (transient locking cuts the grain reading
+  ahead of the playhead: a dip before each hit?), the engine's CPU on the
+  log (`LOG_ENGINE_LOAD`) with 7 tracks transposed. STRETCH_HISTORY is 2048
+  on the branch (was 1024): 1024 frames less read-ahead per track, watch for
+  underruns. Resampling records the transposed sound; the Ableton export and
+  the waveforms aren't transposed. Going back to main's firmware: a project
+  saved here comes in at the volume playing then (main takes the branch's
+  marker as not kept).
 - [ ] **Battery empty: saved and off (2026-11-06).** Never seen with a flat
   battery. On the M8 with the limit raised over a full battery's voltage and
   the switching off left out: the message's line on the log 15 s after the

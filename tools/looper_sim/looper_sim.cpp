@@ -1741,19 +1741,23 @@ int main(int argc, char **argv) {
     check(projectCurrent() == 0 && projectFilled(0) && !projectFilled(1), "project 1 loaded (the first version's scenes), slot 2 empty");
     setMasterVolume(12);
     setMasterBalance(-3);
+    setTranspose(-5);
     projectMasterChanged();
     check(projectLoad(1) && projectCurrent() == 1 && projectFilled(1) && sceneCount() == 0 && sceneCurrent() == 0,
           "an empty slot: a new project, on its empty scene");
-    check(masterVolume() == MASTER_VOLUME_UNITY && masterBalance() == 0, "its master volume at 100 %, centred (each project its own)");
+    check(masterVolume() == MASTER_VOLUME_UNITY && masterBalance() == 0 && transpose() == 0 && pitchRatio == 1.0f,
+          "its master volume at 100 %, centred, not transposed (each project its own)");
     check(transportResumeBeat() == 0, "a project loaded: SHIFT+START from 1.1.1");
     bool empty = true;
     for (int t = 0; t < NUM_TRACKS; t++) if (tracks[t].state != TrackState::Empty) empty = false;
     check(empty && !projectHasClips(), "its tracks empty, no clips");
     check(projectLoad(0) && sceneCount() == scenes && sceneCurrent() == pos && tracks[0].sample == sample0,
           "back to project 1: its scenes and tracks");
-    check(masterVolume() == 12 && masterBalance() == -3, "and its own master volume and balance");
+    check(masterVolume() == 12 && masterBalance() == 0 && transpose() == -5 && fabsf(pitchRatio - powf(2, -5 / 12.0f)) < 1e-6f,
+          "and its own master volume and transpose (the balance always centred)");
     setMasterVolume(MASTER_VOLUME_UNITY);
     setMasterBalance(0);
+    setTranspose(0);
     projectMasterChanged();
     check(projectHasClips(), "project 1 has clips");
     {
@@ -2983,10 +2987,9 @@ for f in os.listdir("."):
       peaks(MASTER_BALANCE_MAX / 2, lh, rh);
       peaks(MASTER_BALANCE_MAX, lf, rf);
       setMasterBalance(0);
-      snprintf(m7, sizeof m7, "master balance: centred %d / %d; half right %d / %d (half the left moved right: both halved); right: the left silent (%d)",
-               l0, r0, lh, rh, lf);
-      const float keep = 1 - (float)(MASTER_BALANCE_MAX / 2) / MASTER_BALANCE_MAX;   // (half way, rounded down: about half moved)
-      check(l0 > 2000 && abs(l0 - r0) < 50 && fabsf(lh - l0 * keep) < 30 && fabsf(rh - r0 * keep) < 30 && lf < 50, m7);
+      snprintf(m7, sizeof m7, "master balance (branch transpose: always centred): centred %d / %d; asked half right %d / %d; asked right %d / %d",
+               l0, r0, lh, rh, lf, rf);
+      check(l0 > 2000 && abs(l0 - r0) < 50 && abs(lh - l0) < 50 && abs(rh - r0) < 50 && abs(lf - l0) < 50 && abs(rf - r0) < 50, m7);
     }
     setMasterVolume(vol);
     feedSineHz = 0;
@@ -3356,6 +3359,23 @@ for f in os.listdir("."):
         check(fabs(hz - want) < 1.5 && spread < 0.06 && step < 1.3 * sineStep * std::max(1.0f, tempo / 120), m12);
       }
     }
+    // Transposed (app.h's transpose, engine.h pitchRatio): stretched, 440 Hz
+    // times 2^(semitones/12), at the tempo recorded and away from it.
+    tracks[2].stretch = true;
+    for (float tempo : {120.0f, 96.0f, 150.0f})
+      for (int semis : {12, 7, 1, -1, -5, -12}) {
+        simSetTempo(tempo);
+        pitchRatio = powf(2.0f, semis / 12.0f);
+        runBeats(1);
+        double hz, spread, step;
+        measure(hz, spread, step);
+        double want = 440 * pow(2.0, semis / 12.0);
+        char mt[220];
+        snprintf(mt, sizeof mt, "%.0f BPM (recorded at 120), transposed %+d: %.1f Hz (%.1f), level within %.1f%%, biggest step %.0f (the sine's %.0f)",
+                 tempo, semis, hz, want, spread * 100, step, sineStep * want / 440);
+        check(fabs(hz - want) < 1.5 * want / 440 && spread < 0.10 && step < 1.3 * sineStep * std::max(1.0, want / 440), mt);
+      }
+    pitchRatio = 1.0f;
     // Drums recorded at 120, played at 100: their kicks on our beats, stretched as resampled.
     simSetTempo(120);
     clearTrack(2);

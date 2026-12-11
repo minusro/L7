@@ -39,7 +39,7 @@ void scenesForget();
 // balance go on the engine as it loads (one saved before they were kept: the
 // one playing, kept now).
 void scenesBegin(float (*getTempo)(), bool (*setTempo)(float), int project = 0, float (*newTempo)() = nullptr);
-void projectMasterChanged();   // the master volume or balance set by hand: the loaded project keeps them
+void projectMasterChanged();   // the master volume or transpose set by hand: the loaded project keeps them
 void projectTempoChanged();    // the tempo was set by hand: the loaded project keeps it (all its scenes)
 // Each scene keeps a tempo of its own (not the project's, which is the same in
 // all of them): the one it was made at (0* or N+1* made a scene, a duplicate,

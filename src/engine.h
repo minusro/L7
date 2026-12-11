@@ -122,7 +122,10 @@ struct Track {
   bool grainsOn = false;
   // Grains 0-1 the two playing; 2-3 the two before a transient, fading out
   // (grainGain falling) after it; fadeLimit that transient (they play nothing from it on).
+  // grainRate: each grain's reading speed (the transpose's pitch ratio when it
+  // started: pitchRatio), its frame at pos grainSrc + grainRate * pos.
   uint32_t grainSrc[4] = {};
+  float grainRate[4] = {1, 1, 1, 1};
   int16_t grainPos[4] = {-1, -1, -1, -1};
   float grainGain[4] = {1, 1, 0, 0};
   uint32_t fadeLimit = 0;
@@ -211,6 +214,14 @@ extern Track tracks[NUM_TRACKS];
 extern Transport transport;
 extern Recording recording;
 extern volatile bool inputMonitored;      // the input heard in the mix (app.h's setting; recorded either way)
+// The transpose (B+LEFT/RIGHT on the clock cell; each project's own,
+// scenes.cpp): every clip played that many semitones up (+) or down (-),
+// -TRANSPOSE_MAX to +TRANSPOSE_MAX. pitchRatio, 2^(semitones/12) (1: as
+// recorded): the stretched tracks' grains read at it (stretchSample()).
+constexpr int TRANSPOSE_MAX = 12;
+extern volatile float pitchRatio;
+void setTranspose(int semitones);
+int transpose();
 extern uint32_t inputRing[INPUT_FRAMES];  // stereo input, index = sample % INPUT_FRAMES
 extern uint32_t mixRing[MIX_FRAMES];      // the output as resampling records it (always), index = sample % MIX_FRAMES
 // Tracks (bit per track) silenced from transport sample silenceFrom on: the
@@ -294,7 +305,7 @@ void takeTrackPeaks(int t, float &left, float &right);   // and start the next m
 // (-MASTER_BALANCE_MAX..MASTER_BALANCE_MAX, as a track's) on the final output (the click:
 // the volume only), and that output's peaks (full scale 1) since the last call.
 void setMasterVolume(int step);
-void setMasterBalance(int balance);
+void setMasterBalance(int balance);   // (branch transpose: always centred, whatever it's given)
 int masterBalance();
 // A metronome click on every beat while on (set from loop(): the clock
 // running in a project without clips): a small wood block, higher on the

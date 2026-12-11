@@ -190,6 +190,7 @@ static volatile float outputGain = 1.0f;          // the master volume's
 static volatile float outLL = 1, outLR = 0, outRL = 0, outRR = 1;   // and with its balance (as a track's: setTrackMix())
 volatile bool metronomeOn = false;
 volatile bool inputMonitored = true;
+volatile float pitchRatio = 1.0f;
 volatile bool metronomeSteady = false;
 volatile float lineInPeak = 0, lineInFloor = 1;
 volatile bool usbAudioIn = false;
@@ -273,10 +274,16 @@ void setMasterVolume(int step) {
   setOutputMix();
 }
 int masterVolume() { return masterStep; }
-void setMasterBalance(int balance) {
-  masterBal = constrain(balance, -MASTER_BALANCE_MAX, MASTER_BALANCE_MAX);
+void setMasterBalance(int) {                       // (the transpose took its keys: always centred)
+  masterBal = 0;
   setOutputMix();
 }
+static int transposeSemis = 0;
+void setTranspose(int semitones) {
+  transposeSemis = constrain(semitones, -TRANSPOSE_MAX, TRANSPOSE_MAX);
+  pitchRatio = transposeSemis ? powf(2.0f, transposeSemis / 12.0f) : 1.0f;
+}
+int transpose() { return transposeSemis; }
 int masterBalance() { return masterBal; }
 void takeOutputPeaks(float &left, float &right, float *rawLeft, float *rawRight) {
   noInterrupts();
@@ -319,16 +326,33 @@ static inline void frameAt(const uint32_t *ring, uint32_t f, float &l, float &r)
   r = (int16_t)(v >> 16);
 }
 
+// The frame `off` (fractional: interpolated) frames on from stream frame base.
+static inline void frameAtF(const uint32_t *ring, uint32_t base, float off, float &l, float &r) {
+  const float fl = floorf(off);
+  const float fr = off - fl;
+  const uint32_t f = base + (int32_t)fl;
+  frameAt(ring, f, l, r);
+  if (fr > 0) {
+    float l2, r2;
+    frameAt(ring, f + 1, l2, r2);
+    l += (l2 - l) * fr;
+    r += (r2 - r) * fr;
+  }
+}
+
 // A new grain (when the one before is half way): its stream frame. Compared
 // on one signal: left + right, or left - right where that's the louder (a mono
 // sum would lose what's opposite in the channels).
-static uint32_t placeGrain(const Track &tr, uint32_t natural, uint32_t target) {
-  // The signal: from where the grain before would go on.
+static uint32_t placeGrain(const Track &tr, uint32_t natural, float naturalOff, uint32_t target, float rate) {
+  // Everything read at the grain's speed (rate: transposed, its frames that
+  // far apart; 1: frame by frame): the lags in output samples, as at rate 1.
+  // The signal: from where the grain before would go on (natural + naturalOff).
   constexpr int REF = STRETCH_HOP / STRETCH_DECIM, LAGS = 2 * STRETCH_SEARCH / STRETCH_DECIM;
+  const float step = rate * STRETCH_DECIM;
   float refL[REF], refR[REF];
   float mid = 0, side = 0;
   for (int j = 0; j < REF; j++) {
-    frameAt(tr.ring, natural + j * STRETCH_DECIM, refL[j], refR[j]);
+    frameAtF(tr.ring, natural, naturalOff + j * step, refL[j], refR[j]);
     float m = refL[j] + refR[j], d = refL[j] - refR[j];
     mid += m * m;
     side += d * d;
@@ -336,13 +360,13 @@ static uint32_t placeGrain(const Track &tr, uint32_t natural, uint32_t target) {
   const float sgn = side > mid ? -1.0f : 1.0f;
   float ref[REF];
   for (int j = 0; j < REF; j++) ref[j] = refL[j] + sgn * refR[j];
-  // Coarse: every STRETCH_DECIM-th frame; each lag's energy from running sums.
-  const uint32_t from = target - STRETCH_SEARCH;
+  // Coarse: every STRETCH_DECIM-th output sample; each lag's energy from running sums.
+  const float from = -rate * STRETCH_SEARCH;       // (from target)
   float cand[REF + LAGS], energy[REF + LAGS + 1];
   energy[0] = 0;
   for (int j = 0; j < REF + LAGS; j++) {
     float l, r;
-    frameAt(tr.ring, from + j * STRETCH_DECIM, l, r);
+    frameAtF(tr.ring, target, from + j * step, l, r);
     cand[j] = l + sgn * r;
     energy[j + 1] = energy[j] + cand[j] * cand[j];
   }
@@ -363,12 +387,12 @@ static uint32_t placeGrain(const Track &tr, uint32_t natural, uint32_t target) {
     if (scores[centre - d] >= good) { best = centre - d; break; }
     if (scores[centre + d] >= good) { best = centre + d; break; }
   }
-  // Fine: each frame round it, on the first FINE_LEN frames.
+  // Fine: each output sample round it, on the first FINE_LEN.
   constexpr int FINE_LEN = STRETCH_HOP / 2, SPAN = 2 * STRETCH_FINE;
   const int32_t coarse = (best - centre) * STRETCH_DECIM;
   float nat[FINE_LEN], at[FINE_LEN + SPAN];
-  for (int j = 0; j < FINE_LEN; j++) { float l, r; frameAt(tr.ring, natural + j, l, r); nat[j] = l + sgn * r; }
-  for (int j = 0; j < FINE_LEN + SPAN; j++) { float l, r; frameAt(tr.ring, target + coarse - STRETCH_FINE + j, l, r); at[j] = l + sgn * r; }
+  for (int j = 0; j < FINE_LEN; j++) { float l, r; frameAtF(tr.ring, natural, naturalOff + j * rate, l, r); nat[j] = l + sgn * r; }
+  for (int j = 0; j < FINE_LEN + SPAN; j++) { float l, r; frameAtF(tr.ring, target, (coarse - STRETCH_FINE + j) * rate, l, r); at[j] = l + sgn * r; }
   int bestK = STRETCH_FINE;
   float bestF = -1e30f;
   for (int d = 0; d <= SPAN; d++) {
@@ -378,7 +402,7 @@ static uint32_t placeGrain(const Track &tr, uint32_t natural, uint32_t target) {
     float sc = c / sqrtf(e);
     if (sc > bestF) { bestF = sc; bestK = k; }
   }
-  return target + coarse - STRETCH_FINE + bestK;
+  return target + (int32_t)lroundf((coarse - STRETCH_FINE + bestK) * rate);   // (to the frame: transposed, near enough)
 }
 
 // ---- Transients (engine.h findTransients()): the energy of each window of
@@ -446,20 +470,22 @@ static inline float beforeLimit(uint32_t f, uint32_t limit) {   // (a grain's fr
 }
 
 // The grains afresh from the playhead: two, both from it (their windows
-// summing to 1), the next one due `toNext` samples on.
-static inline void grainsFrom(Track &tr, uint32_t tail, int o) {
+// summing to 1), the next one due `toNext` samples on; read at `rate`.
+static inline void grainsFrom(Track &tr, uint32_t tail, int o, float rate) {
   tr.grainPos[0] = STRETCH_HOP + o;
-  tr.grainSrc[0] = tail - tr.grainPos[0];
+  tr.grainSrc[0] = tail - (int32_t)lroundf(tr.grainPos[0] * rate);
   tr.grainPos[1] = o;
-  tr.grainSrc[1] = tail - o;
+  tr.grainSrc[1] = tail - (int32_t)lroundf(o * rate);
+  tr.grainRate[0] = tr.grainRate[1] = rate;
   tr.grainGain[0] = tr.grainGain[1] = 1;
   tr.toNextGrain = STRETCH_HOP - o;
 }
 
 // The track's sample now, stretched (its playhead at tail, moving at speed).
 static inline void stretchSample(Track &tr, uint32_t tail, double speed, float &sl, float &sr) {
+  const float rate = pitchRatio;                   // (the transpose: new grains read at it)
   if (!tr.grainsOn) {                              // afresh: each track at another point of the hop (their
-    grainsFrom(tr, tail, (int)((&tr - tracks) * STRETCH_HOP / NUM_TRACKS));   // searches spread over the blocks)
+    grainsFrom(tr, tail, (int)((&tr - tracks) * STRETCH_HOP / NUM_TRACKS), rate);   // searches spread over the blocks)
     tr.grainPos[2] = tr.grainPos[3] = -1;
     tr.grainsOn = true;
   }
@@ -470,11 +496,12 @@ static inline void stretchSample(Track &tr, uint32_t tail, double speed, float &
     if ((int32_t)(tail - onset) < LOCK_STALE && transientLock) {
       for (int g = 0; g < 2; g++) {
         tr.grainSrc[2 + g] = tr.grainSrc[g];
+        tr.grainRate[2 + g] = tr.grainRate[g];
         tr.grainPos[2 + g] = tr.grainPos[g];
         tr.grainGain[2 + g] = 1;
       }
       tr.fadeLimit = onset;
-      grainsFrom(tr, tail, 0);
+      grainsFrom(tr, tail, 0, rate);
     }
     tr.onsetOut = tr.onsetOut + 1;
     ahead = tr.onsetOut != tr.onsetIn;
@@ -482,9 +509,10 @@ static inline void stretchSample(Track &tr, uint32_t tail, double speed, float &
   }
   if (tr.toNextGrain <= 0) {                       // (the older one has just ended)
     int old = tr.grainPos[0] >= 0 ? 0 : 1, fresh = 1 - old;
-    uint32_t natural = tr.grainSrc[old] + tr.grainPos[old];   // (where the one playing would go on)
-    uint32_t target = tail + (int32_t)lround((speed - 1) * STRETCH_HOP);   // (centred: its middle on the playhead then)
-    tr.grainSrc[fresh] = placeGrain(tr, natural, target);
+    const float natOff = tr.grainRate[old] * tr.grainPos[old];   // (where the one playing would go on: grainSrc + natOff)
+    uint32_t target = tail + (int32_t)lround((speed - rate) * STRETCH_HOP);   // (centred: its middle on the playhead then)
+    tr.grainSrc[fresh] = placeGrain(tr, tr.grainSrc[old], natOff, target, rate);
+    tr.grainRate[fresh] = rate;
     tr.grainPos[fresh] = 0;
     tr.toNextGrain = STRETCH_HOP;
   }
@@ -492,7 +520,16 @@ static inline void stretchSample(Track &tr, uint32_t tail, double speed, float &
   for (int g = 0; g < 4; g++) {
     int pos = tr.grainPos[g];
     if (pos < 0) continue;
-    uint32_t f = tr.grainSrc[g] + pos;
+    const float gr = tr.grainRate[g];
+    uint32_t f;
+    float fr = 0;                                  // (transposed: between frames f and f + 1)
+    if (gr == 1.0f) f = tr.grainSrc[g] + pos;
+    else {
+      const float off = gr * pos;
+      const int32_t i = (int32_t)off;              // (pos >= 0: off too)
+      f = tr.grainSrc[g] + i;
+      fr = off - i;
+    }
     float w = stretchW(pos);
     if (g < 2) {
       if (ahead && transientLock) w *= beforeLimit(f, onset);   // (not past the next transient)
@@ -502,8 +539,14 @@ static inline void stretchSample(Track &tr, uint32_t tail, double speed, float &
       if (tr.grainGain[g] <= 0) pos = STRETCH_GRAIN;
     }
     uint32_t v = tr.ring[f % RING_FRAMES];
-    sl += w * (int16_t)(v & 0xFFFF);
-    sr += w * (int16_t)(v >> 16);
+    float vl = (int16_t)(v & 0xFFFF), vr = (int16_t)(v >> 16);
+    if (fr > 0) {
+      uint32_t v2 = tr.ring[(f + 1) % RING_FRAMES];
+      vl += ((int16_t)(v2 & 0xFFFF) - vl) * fr;
+      vr += ((int16_t)(v2 >> 16) - vr) * fr;
+    }
+    sl += w * vl;
+    sr += w * vr;
     tr.grainPos[g] = pos + 1 < STRETCH_GRAIN ? pos + 1 : -1;
   }
   tr.toNextGrain--;
