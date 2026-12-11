@@ -40,6 +40,15 @@ static void line(int y, const char *text, uint16_t ink) {
 // The bottom line: the hint, or a message in its place.
 static void hint(const char *text = nullptr, uint16_t ink = BG) { line(menuHelpY(), text ? text : HINT, ink); }
 
+FLASHMEM void usbDriveMessage(const char *text) {
+  char up[40];
+  size_t i = 0;
+  for (; text[i] && i < sizeof up - 1; i++) up[i] = text[i] >= 'a' && text[i] <= 'z' ? text[i] - 'a' + 'A' : text[i];
+  up[i] = 0;
+  Serial.println(text);
+  hint(up);
+}
+
 // The title and the corner logo (where and as big as the menu's), in one colour (light grey until the
 // computer is connected, then the hue cycle); drawn over
 // themselves, no clearing first: no flicker.

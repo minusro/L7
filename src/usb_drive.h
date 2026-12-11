@@ -26,6 +26,10 @@ extern void (*usbDriveTick)();
 // Reads everything from the card again, as at a start (set by the sketch).
 extern void (*usbDriveReload)();
 
+// A message on storage mode's bottom line, in the hint's place (upper case;
+// while leaving it: usbDriveReload's progress).
+void usbDriveMessage(const char *text);
+
 // At start-up: with the mass-storage USB type, answers the computer's disk
 // commands from a timer from now on. Nothing for the MTP type.
 void usbDriveBegin();

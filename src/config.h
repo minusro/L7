@@ -7,6 +7,9 @@
 #ifndef FLASHMEM
 #define FLASHMEM
 #endif
+#ifndef PSTR                                       // (a string kept in flash, not RAM1; the simulator: as is)
+#define PSTR(s) (s)
+#endif
 
 namespace looper {
 

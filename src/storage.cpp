@@ -1898,25 +1898,37 @@ static int moveCount = 0;
 static uint16_t surplus[MAX_MOVES], orphans[MAX_MOVES];   // DATA's recording space to bring into the pool's numbers; samples with no name
 static int surplusCount = 0, orphanCount = 0;
 
+// A file name of L7's: "NNNN.wav" (in DATA: .DAT), "XNNN.wav" (project
+// letter: today's), or "XYNNNN.wav" (and track: before); its tag and number.
+FLASHMEM static bool parseSampleName(const char *name, bool data, uint8_t &tag, unsigned &n) {
+  n = 0;
+  size_t len = strlen(name);
+  const bool project = len == 8 && name[0] >= 'A' && name[0] <= 'O';
+  tag = project ? tagOf(name[0], 0) : len == 10 && name[1] >= '1' && name[1] <= '7' ? tagOf(name[0], name[1] - '0') : 0;
+  if (data && tag) return false;                 // (DATA holds untagged names only)
+  const char *num = name + (project ? 1 : tag ? 2 : 0);
+  const int nd = project ? 3 : 4;                // (its digits)
+  bool digits = (len == 8 || tag) && !strcasecmp(num + nd, data ? ".DAT" : ".wav");
+  for (int i = 0; digits && i < nd; i++) {
+    if (num[i] < '0' || num[i] > '9') digits = false;
+    n = n * 10 + (num[i] - '0');
+  }
+  return digits && n >= 1 && n <= MAX_NUMBER;
+}
+
+// Files in SAMPLES with one of L7's names but not its header (a WAV from
+// elsewhere, named so): importSamples() looks at their headers only if any.
+static int foreignNamed = 0;
+
 FLASHMEM static void scanFolder(const char *folder, bool data) {
   FsFile dir = SD.sdfs.open(folder, O_RDONLY);
   FsFile f;
   char name[32];
   while (dir && f.openNext(&dir, O_RDONLY)) {
     f.getName(name, sizeof name);
-    unsigned n = 0;                              // "NNNN.wav" (in DATA: .DAT), "XNNN.wav" (project letter: today's), or "XYNNNN.wav" (and track: before)
-    size_t len = strlen(name);
-    const bool project = len == 8 && name[0] >= 'A' && name[0] <= 'O';
-    uint8_t tag = project ? tagOf(name[0], 0) : len == 10 && name[1] >= '1' && name[1] <= '7' ? tagOf(name[0], name[1] - '0') : 0;
-    if (data && tag) { f.close(); continue; }    // (DATA holds untagged names only)
-    const char *num = name + (project ? 1 : tag ? 2 : 0);
-    const int nd = project ? 3 : 4;              // (its digits)
-    bool digits = (len == 8 || tag) && !strcasecmp(num + nd, data ? ".DAT" : ".wav");
-    for (int i = 0; digits && i < nd; i++) {
-      if (num[i] < '0' || num[i] > '9') digits = false;
-      n = n * 10 + (num[i] - '0');
-    }
-    bool numbered = !f.isDir() && digits && n >= 1 && n <= MAX_NUMBER;
+    uint8_t tag;
+    unsigned n;
+    bool numbered = !f.isDir() && parseSampleName(name, data, tag, n);
     SampleInfo info;
     uint8_t headerTag = 0;
     uint32_t headerNumber = 0;
@@ -1924,6 +1936,7 @@ FLASHMEM static void scanFolder(const char *folder, bool data) {
     uint64_t size = f.fileSize();
     f.close();
     if (!numbered) continue;
+    if (!data && !ok) foreignNamed++;
     if (tag) nextNumber[tag] = umax(nextNumber[tag], n + 1);
     else if (!data) nextSample = umax(nextSample, n + 1);   // (recording space's numbers are not samples')
     bool recording = ok && playable(info) && !tag && headerTag && headerNumber;   // recorded, not named yet
@@ -2006,6 +2019,7 @@ static void scanSamples() {
   unnamedCount = 0;
   olderCount = 0;
   moveCount = 0;
+  foreignNamed = 0;
   memset(nextNumber, 0, sizeof nextNumber);
   recoverDefrag();
   scanFolder("/L7/SAMPLES", false);
@@ -2043,6 +2057,362 @@ static void scanSamples() {
   }
   for (int i = 0; i < olderCount; i++)          // (new files without a tag numbered past those)
     nextSample = umax(nextSample, older[i].number + 1u);
+}
+
+// ---- Importing (importSamples(), storage.h): WAV files put in SAMPLES from
+// elsewhere become samples of L7's, named with IMPORT_LETTER.
+static constexpr char IMPORT_LETTER = 'M';
+static constexpr uint32_t IMPORT_RATE = 44100;   // (what L7's headers say: see the Live Set export)
+
+static uint16_t rd16(const uint8_t *p) { return p[0] | p[1] << 8; }
+static uint32_t rd32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
+
+// A WAV file's audio: where it is and how it's coded; and its ACID chunk's
+// tempo and length in beats (loop libraries' files mostly have one).
+struct WavSource {
+  uint16_t format = 0, channels = 0, bits = 0, align = 0;   // format: 1 integer PCM, 3 floating point
+  uint32_t rate = 0;
+  uint64_t dataAt = 0, frames = 0;
+  uint32_t acidBeats = 0;
+  float acidTempo = 0;
+  bool oneShot = false;                          // (ACID: not a loop)
+};
+
+FLASHMEM static bool parseWav(FsFile &f, WavSource &w) {
+  uint8_t h[40];
+  const uint64_t size = f.fileSize();
+  if (!f.seekSet(0) || f.read(h, 12) != 12 || memcmp(h, "RIFF", 4) || memcmp(h + 8, "WAVE", 4)) return false;
+  bool fmt = false, data = false;
+  uint64_t dataBytes = 0;
+  for (uint64_t at = 12; at + 8 <= size;) {
+    if (!f.seekSet(at) || f.read(h, 8) != 8) return false;
+    const uint32_t len = rd32(h + 4);
+    const uint64_t body = at + 8;
+    if (!memcmp(h, "fmt ", 4) && len >= 16) {
+      const uint32_t n = min(len, (uint32_t)sizeof h);
+      if (f.read(h, n) != (int)n) return false;
+      w.format = rd16(h);
+      w.channels = rd16(h + 2);
+      w.rate = rd32(h + 4);
+      w.bits = rd16(h + 14);
+      if (w.format == 0xFFFE && n >= 26) w.format = rd16(h + 24);   // (WAVE_FORMAT_EXTENSIBLE: its sub-format)
+      fmt = true;
+    } else if (!memcmp(h, "acid", 4) && len >= 24) {
+      if (f.read(h, 24) != 24) return false;
+      w.oneShot = rd32(h) & 1;
+      w.acidBeats = rd32(h + 12);
+      memcpy(&w.acidTempo, h + 20, 4);
+    } else if (!memcmp(h, "data", 4)) {
+      data = true;
+      w.dataAt = body;
+      const bool unknown = len == 0 || len == 0xFFFFFFFF || body + len > size;   // (a writer that never filled it in, or cut short)
+      dataBytes = unknown ? size - body : len;
+      if (unknown) break;                        // (nothing to find after it)
+    }
+    at = body + len + (len & 1);
+  }
+  if (!fmt || !data || !w.channels || w.channels > 32 || w.rate < 4000 || w.rate > 768000) return false;
+  const bool pcm = w.format == 1 && (w.bits == 8 || w.bits == 16 || w.bits == 24 || w.bits == 32);
+  const bool flt = w.format == 3 && (w.bits == 32 || w.bits == 64);
+  if (!pcm && !flt) return false;
+  w.align = w.channels * (w.bits / 8);           // (worked out: some writers get the header's wrong)
+  w.frames = dataBytes / w.align;
+  return w.frames > 0;
+}
+
+// Its frames in order, as floats (mono: both sides the same; more than two
+// channels: the first two), through a buffer; after its end, silence.
+struct WavReader {
+  FsFile &f;
+  const WavSource &w;
+  uint8_t *buf;
+  uint32_t cap, have = 0, pos = 0;
+  uint64_t next = 0;
+  bool failed = false;
+  void rewind() { have = pos = 0; next = 0; }
+  float value(const uint8_t *p) const;
+  void frame(float &l, float &r);
+};
+FLASHMEM float WavReader::value(const uint8_t *p) const {
+  float v;
+  if (w.format == 3 && w.bits == 32) memcpy(&v, p, 4);
+  else if (w.format == 3) { double d; memcpy(&d, p, 8); v = (float)d; }
+  else if (w.bits == 8) v = (p[0] - 128) / 128.0f;
+  else if (w.bits == 16) v = (int16_t)rd16(p) / 32768.0f;
+  else if (w.bits == 24) v = (int32_t)(p[0] << 8 | p[1] << 16 | (uint32_t)p[2] << 24) / 2147483648.0f;
+  else v = (int32_t)rd32(p) / 2147483648.0f;
+  return v == v ? v : 0;                         // (NaN: silence)
+}
+FLASHMEM void WavReader::frame(float &l, float &r) {
+  l = r = 0;
+  if (next >= w.frames) return;
+  if (pos == have) {
+    const uint64_t left = w.frames - next;
+    const uint32_t n = left < cap ? (uint32_t)left : cap;
+    if (!f.seekSet(w.dataAt + next * w.align) || f.read(buf, n * w.align) != (int)(n * w.align)) {
+      failed = true;
+      next = w.frames;
+      return;
+    }
+    have = n;
+    pos = 0;
+  }
+  const uint8_t *p = buf + pos++ * w.align;
+  l = value(p);
+  r = w.channels > 1 ? value(p + w.bits / 8) : l;
+  next++;
+}
+
+// At IMPORT_RATE: as it is at that rate, else resampled (4-point Hermite).
+struct WavResampler {
+  WavReader &in;
+  uint64_t n = 0, base = 0;                      // the next output frame; the input frame at xl[1]
+  float xl[4] = {}, xr[4] = {};                  // input frames base - 1 .. base + 2
+  void rewind();
+  void frame(float &l, float &r);
+};
+FLASHMEM void WavResampler::rewind() {
+  in.rewind();
+  n = base = 0;
+  xl[0] = xr[0] = 0;
+  if (in.w.rate != IMPORT_RATE)
+    for (int k = 1; k < 4; k++) in.frame(xl[k], xr[k]);
+}
+FLASHMEM static float hermite(const float *x, float t) {
+  const float c1 = 0.5f * (x[2] - x[0]), c2 = x[0] - 2.5f * x[1] + 2 * x[2] - 0.5f * x[3],
+              c3 = 0.5f * (x[3] - x[0]) + 1.5f * (x[1] - x[2]);
+  return ((c3 * t + c2) * t + c1) * t + x[1];
+}
+FLASHMEM void WavResampler::frame(float &l, float &r) {
+  if (in.w.rate == IMPORT_RATE) { in.frame(l, r); n++; return; }
+  const uint64_t q = n++ * in.w.rate, i = q / IMPORT_RATE;
+  const float t = (float)(q % IMPORT_RATE) / IMPORT_RATE;
+  for (; base < i; base++) {
+    for (int k = 0; k < 3; k++) { xl[k] = xl[k + 1]; xr[k] = xr[k + 1]; }
+    in.frame(xl[3], xr[3]);
+  }
+  l = hermite(xl, t);
+  r = hermite(xr, t);
+}
+
+static int16_t toSample16(float v) {
+  const float s = v * 32768.0f;
+  return s >= 32767 ? 32767 : s <= -32768 ? -32768 : (int16_t)lroundf(s);
+}
+
+// A tempo in a file's name: "loop 120bpm", "120 BPM", "beat_92.5_bpm",
+// "bpm120" (40-300; 0: none).
+FLASHMEM static float tempoInName(const char *name) {
+  auto sep = [](char c) { return c == ' ' || c == '_' || c == '-'; };
+  auto digit = [](char c) { return c >= '0' && c <= '9'; };
+  for (const char *p = name; *p; p++) {
+    if (strncasecmp(p, "bpm", 3)) continue;
+    const char *e = p;
+    while (e > name && sep(e[-1])) e--;
+    const char *s = e;
+    while (s > name && (digit(s[-1]) || s[-1] == '.')) s--;
+    float v = s < e && digit(*s) ? strtof(s, nullptr) : 0;
+    if (!(v >= 40 && v <= 300)) {
+      const char *a = p + 3;
+      while (sep(*a)) a++;
+      v = digit(*a) ? strtof(a, nullptr) : 0;
+    }
+    if (v >= 40 && v <= 300) return v;
+  }
+  return 0;
+}
+
+// The source's audio written to `to` as a sample of L7's (id), whole bars
+// at a tempo: its ACID chunk's, else the one in its name, else the number of
+// bars (1, 2, 4 ... MAX_BARS) whose tempo comes nearest the clock's (a sound
+// shorter than half a bar at that: one bar of it, the rest silent). A loop of
+// 1 or 2 beats is repeated to fill a bar; one of whole beats not filling its
+// last bar, that bar's rest silent; longer than a sample can be, cut short.
+FLASHMEM static bool convertWav(FsFile &src, const WavSource &w, const char *name, uint32_t id, const char *to) {
+  const uint64_t length = w.rate == IMPORT_RATE ? w.frames : w.frames * IMPORT_RATE / w.rate;   // (at IMPORT_RATE)
+  const uint32_t F = length < 0x7FFFFFFF ? (uint32_t)length : 0x7FFFFFFF;
+  const double perMin = 60.0 * IMPORT_RATE;      // (frames a minute)
+  const uint32_t clockSpb = transport.pendingSpb ? transport.pendingSpb : transport.spb ? transport.spb : spbForBpm(120);   // (a project's tempo as it loads: pending)
+  uint32_t spb = 0, beats = 0;
+  const char *why = "";
+  // Its tempo and beats, from the file.
+  float tempo = 0;
+  if (!w.oneShot && w.acidTempo >= 30 && w.acidTempo <= 300) { tempo = w.acidTempo; why = "ACID tempo"; }
+  if (!w.oneShot && w.acidBeats && !tempo && F / w.acidBeats >= perMin / 300 && F / w.acidBeats <= perMin / 30) {
+    spb = (uint32_t)lround((double)F / w.acidBeats);
+    beats = w.acidBeats;
+    why = "ACID beats";
+  }
+  if (!tempo && !spb && (tempo = tempoInName(name))) why = "its name";
+  if (tempo) {
+    spb = (uint32_t)lround(perMin / tempo);
+    beats = !w.oneShot && w.acidBeats ? w.acidBeats : (uint32_t)max(1L, lround((double)F / spb));
+  }
+  uint32_t bars, reps = 1;
+  if (spb) {
+    reps = beats == 1 ? 4 : beats == 2 ? 2 : 1;
+    bars = reps > 1 ? 1 : (beats + BEATS_PER_BAR - 1) / BEATS_PER_BAR;
+  } else if (F < 2 * clockSpb) {                 // (a short sound: a bar at the clock's tempo)
+    bars = 1;
+    spb = clockSpb;
+    why = "a short sound";
+  } else {                                       // the number of bars whose tempo is nearest the clock's
+    bars = 1;
+    double best = 1e9;                           // (how far off: the ratio of the tempos, 1 or over)
+    for (uint32_t b = 1; b <= MAX_BARS; b *= 2) {
+      const double r = (double)F / (b * BEATS_PER_BAR) / clockSpb, d = r < 1 ? 1 / r : r;
+      if (d < best) { best = d; bars = b; }
+    }
+    spb = (uint32_t)lround((double)F / (bars * BEATS_PER_BAR));
+    why = "the clock's tempo";
+    if (best > 2) {                       // (too long for any: as many bars as fit, at the clock's tempo)
+      bars = MAX_BARS;
+      spb = clockSpb;
+      why = "too long: cut";
+    }
+  }
+  bars = min(bars, MAX_BARS);
+  if (spb && (uint64_t)bars * BEATS_PER_BAR * spb > MAX_REC_FRAMES) bars = MAX_REC_FRAMES / (BEATS_PER_BAR * spb);
+  if (!spb || !bars) return false;
+  const uint32_t loopFrames = bars * BEATS_PER_BAR * spb, repFrames = loopFrames / reps;
+  Serial.printf(PSTR("import: %s: %u frames at %lu Hz, %u bit%s, %u channel%s: %lu bars at %.2f BPM (%s)\n"), name,
+                (unsigned)F, (unsigned long)w.rate, w.bits, w.format == 3 ? " float" : "", w.channels,
+                w.channels == 1 ? "" : "s", (unsigned long)bars, perMin / spb, why);
+
+  debugStage = "SD import (a sample written)";
+  SD.sdfs.remove(to);
+  FsFile dst = SD.sdfs.open(to, O_RDWR | O_CREAT | O_TRUNC);
+  if (!dst) return false;
+  dst.preAllocate(WAV_DATA_OFFSET + (uint64_t)loopFrames * 4);   // (in one piece if there's a run that long)
+  bool ok = writeSampleHeader(dst, loopFrames, spb, bars, nullptr, 0, 0, id);
+  // chunk: its first half the frames out, its second the file's bytes in.
+  const uint32_t OUT = CHUNK_FRAMES / 2;
+  uint32_t *out = chunk;
+  WavReader reader{src, w, (uint8_t *)(chunk + OUT), OUT * 4 / w.align};
+  WavResampler rs{reader};
+  memset(recPeaks, 0, sizeof recPeaks);
+  uint32_t k = 0;
+  for (uint32_t rep = 0; ok && rep < reps; rep++) {
+    rs.rewind();
+    for (uint32_t j = 0; ok && j < repFrames;) {
+      const uint32_t n = min(OUT, repFrames - j);
+      for (uint32_t i = 0; i < n; i++) {
+        float l = 0, r = 0;
+        if (j + i < F) rs.frame(l, r);
+        out[i] = (uint16_t)toSample16(l) | (uint32_t)(uint16_t)toSample16(r) << 16;
+      }
+      addPeaks(out, n, k, recPeaks);
+      ok = !reader.failed && dst.write(out, n * 4) == n * 4;
+      j += n;
+      k += n;
+    }
+  }
+  uint8_t overview[OVERVIEW_BYTES] = {};
+  binsToColumns(recPeaks, loopFrames, loopFrames, overview);
+  uint16_t peak = 1;                             // (known: 0 is "not kept")
+  for (uint32_t b = 0; b <= (loopFrames - 1) / PEAK_BIN_FRAMES; b++) peak = max(peak, recPeaks[b]);
+  overview[OVERVIEW_COLS] = peak & 0xFF;
+  overview[OVERVIEW_COLS + 1] = peak >> 8;
+  ok = ok && writeSampleHeader(dst, loopFrames, spb, bars, overview, lastOrder + 1, 0, id);
+  dst.close();
+  return ok;
+}
+
+// A file in SAMPLES to import: a WAV not named as L7's, or named so without its header.
+FLASHMEM static bool importCandidate(FsFile &f, char *name, size_t size) {
+  if (f.isDir() || !f.getName(name, size)) return false;
+  const size_t len = strlen(name);
+  uint8_t tag;
+  unsigned n;
+  if (len < 5 || name[0] == '.' || strcasecmp(name + len - 4, ".wav")) return false;   // ("._x.wav": the Mac's)
+  if (!parseSampleName(name, false, tag, n)) return true;
+  SampleInfo info;
+  return foreignNamed && !readSampleHeader(f, info, nullptr);
+}
+
+// The file at src (in dir) becomes the next sample named with tag: converted
+// (into X.NEW first: a cut short one is deleted at the next start), the
+// original deleted; or, one of L7's own under another name, named so again.
+FLASHMEM static bool importOne(FsFile &dir, FsFile &src, uint8_t tag, char *name, size_t size) {
+  src.getName(name, size);
+  const uint32_t number = nextNumber[tag] ? nextNumber[tag] : 1;
+  if (number > PROJECT_NUMBER_MAX) {
+    Serial.printf(PSTR("import: %s: no %c number left\n"), name, IMPORT_LETTER);
+    return false;
+  }
+  const uint32_t id = idOf(tag, number);
+  char to[40], fresh[40];
+  samplePath(id, to, sizeof to);
+  SampleInfo info;
+  uint8_t overview[OVERVIEW_BYTES];
+  uint32_t bars[MAX_BARS];
+  bool ordered = false;
+  if (readSampleHeader(src, info, overview, nullptr, nullptr, bars)) {   // one of L7's own, renamed
+    if (!playable(info)) return false;
+    ordered = !info.order;
+    if (!writeSampleHeader(src, info.frames, info.spb, info.loopBars, overview, info.order ? info.order : lastOrder + 1,
+                           prerollOf(info), id, bars) || !src.rename(&dir, strrchr(to, '/') + 1)) return false;
+    Serial.printf(PSTR("import: %s: one of L7's own, named %s\n"), name, strrchr(to, '/') + 1);
+  } else {
+    WavSource w;
+    if (!parseWav(src, w)) {
+      Serial.printf(PSTR("import: %s: not a WAV file L7 can read (8, 16, 24 or 32-bit PCM, or 32 or 64-bit float)\n"), name);
+      return false;
+    }
+    snprintf(fresh, sizeof fresh, "%.*s.NEW", (int)(strlen(to) - 4), to);
+    if (!convertWav(src, w, name, id, fresh) || !SD.sdfs.rename(fresh, to)) {
+      SD.sdfs.remove(fresh);
+      Serial.printf(PSTR("import: %s: couldn't be written (the card full?)\n"), name);
+      return false;
+    }
+    ordered = true;
+    if (!src.remove()) Serial.printf(PSTR("import: %s: converted, but couldn't be deleted\n"), name);
+  }
+  src.close();
+  nextNumber[tag] = number + 1;
+  if (ordered) lastOrder++;
+  noteSample(id);
+  return true;
+}
+
+FLASHMEM int importSamples(void (*progress)(const char *)) {
+  if (transport.running || recording.mode != Recording::Idle) return 0;
+  const uint8_t tag = tagOf(IMPORT_LETTER, 0);
+  char name[256], msg[48];
+  uint32_t failed[32];                           // (left as they were: not tried again)
+  int failedCount = 0, total = -1, done = 0, imported = 0;
+  for (;;) {                                     // (a round: up to 32 of them, by their place in the folder)
+    FsFile dir = SD.sdfs.open("/L7/SAMPLES", O_RDONLY), f;
+    uint32_t at[32];
+    int count = 0, found = 0;
+    while (dir && f.openNext(&dir, O_RDONLY)) {
+      const uint32_t index = f.dirIndex();
+      bool take = importCandidate(f, name, sizeof name);
+      f.close();
+      for (int i = 0; take && i < failedCount; i++) take = failed[i] != index;
+      if (!take) continue;
+      found++;
+      if (count < 32) at[count++] = index;
+    }
+    if (total < 0) total = found;
+    if (!count) break;
+    bool full = false;
+    for (int i = 0; i < count && !full; i++) {
+      snprintf(msg, sizeof msg, PSTR("Importing sample %d/%d"), min(++done, total), total);
+      if (progress) progress(msg);
+      FsFile src;
+      const bool opened = src.open(&dir, at[i], O_RDWR);   // (a read-only file: not, so it can't be imported twice)
+      if (!opened) Serial.printf(PSTR("import: a file in SAMPLES can't be opened for writing (read-only?): left\n"));
+      const bool ok = opened && importOne(dir, src, tag, name, sizeof name);
+      src.close();
+      if (ok) imported++;
+      else if (failedCount < 32) failed[failedCount++] = at[i];
+      else full = true;
+    }
+    if (full) break;
+  }
+  if (total > 0) Serial.printf(PSTR("import: %d of %d imported\n"), imported, total);
+  return imported;
 }
 
 bool moveFile(const char *from, const char *to) {

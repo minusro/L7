@@ -39,6 +39,7 @@ void (*usbDriveTick)() = nullptr;
 void (*usbDriveReload)() = nullptr;
 void usbDriveBegin() {}
 bool usbDriveMode() { return false; }
+void usbDriveMessage(const char *) {}
 }  // namespace looper
 void midiUsbBegin() {}
 

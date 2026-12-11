@@ -75,6 +75,47 @@ public:
     return false;
   }
   size_t getName(char *buf, size_t n) { snprintf(buf, n, "%s", name_.c_str()); return name_.size(); }
+  // Its place in its folder (here its inode: stays as files around it come and go, as a FAT entry's does).
+  uint32_t dirIndex() {
+    struct stat st;
+    return f_ && fstat(fileno(f_), &st) == 0 ? (uint32_t)st.st_ino : 0;
+  }
+  // The entry at that place in the open folder dir.
+  bool open(FsFile *dir, uint32_t index, int flags) {
+    close();
+    if (!dir->dir_) return false;
+    DIR *d = opendir((simRoot + dir->path_).c_str());
+    bool found = false;
+    while (struct dirent *e = d ? readdir(d) : nullptr) {
+      if (e->d_name[0] == '.') continue;
+      std::string sub = dir->path_ + "/" + e->d_name;
+      struct stat st;
+      if (::stat((simRoot + sub).c_str(), &st) == 0 && (uint32_t)st.st_ino == index) {
+        found = open(sub.c_str(), flags);
+        name_ = e->d_name;
+        break;
+      }
+    }
+    if (d) closedir(d);
+    return found;
+  }
+  // Renamed, in folder dir (open; this one too).
+  bool rename(FsFile *dir, const char *newName) {
+    simFsChanges++;
+    std::string to = dir->path_ + "/" + newName;
+    if (::rename((simRoot + path_).c_str(), (simRoot + to).c_str()) != 0) return false;
+    path_ = to;
+    name_ = newName;
+    return true;
+  }
+  // Deleted (open; closed then).
+  bool remove() {
+    if (!f_) return false;
+    simFsChanges++;
+    fclose(f_);
+    f_ = nullptr;
+    return ::remove((simRoot + path_).c_str()) == 0;
+  }
   int read(void *buf, size_t n) {
     if (simSdLatency) simSdLatency(n, false);
     if (simFailIo > 0) { simFailIo--; return -1; }
@@ -91,6 +132,7 @@ public:
   uint64_t curPosition() { return f_ ? (uint64_t)ftell(f_) : 0; }
   uint64_t fileSize() { long c = ftell(f_); fseek(f_, 0, SEEK_END); long s = ftell(f_); fseek(f_, c, SEEK_SET); return s; }
   bool preAllocate(uint64_t) { return true; }
+  bool simReservedIsData() { return f_ != nullptr; }   // (a computer's disk: the file grows as it's written)
   bool contiguousRange(uint32_t *, uint32_t *) { return true; }   // (a computer's disk: taken as in one piece)
   bool truncate(uint64_t len) { simFsChanges++; if (path_.find("/SAMPLES/") != std::string::npos) simSampleTruncates++; fflush(f_); return ftruncate(fileno(f_), len) == 0; }
   int available() { long c = ftell(f_); return (int)(fileSize() - c); }

@@ -65,6 +65,17 @@ bool smallWriteDue();                // an edit's small write may go now (playin
 // Mount SD, load saved tracks; prepares recording space the first time
 // (progress messages go to `progress`). false = no card / no space.
 bool storageBegin(void (*progress)(const char *));
+// WAV files put in /L7/SAMPLES from elsewhere (storage mode, or the card in a
+// computer) made samples of L7's, named M001, M002 ... (after every project's
+// in SHIFT+LEFT/RIGHT's order): any name; 8 to 32-bit PCM or float, mono or
+// more channels, any rate (resampled to 44.1 kHz). Whole bars at the tempo
+// of its ACID chunk, else of its name ("120bpm"), else the number of bars
+// nearest the clock's tempo (storage.cpp convertWav()). The original is
+// deleted; one L7 can't read is left as it is. One of L7's own samples under
+// another name is just named so. After scenesBegin() (the clock's tempo is
+// the project's), stopped; progress messages ("Importing sample 2/5").
+// How many.
+int importSamples(void (*progress)(const char *));
 // Why it last returned false, for the screen (with a card answering: not none).
 const char *storageFailure();
 // The card: there and answering (none, or another one put in since: false);

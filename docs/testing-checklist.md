@@ -6,6 +6,17 @@ checked, or turn it into a fix.
 
 ## To check
 
+- [ ] **Importing WAV files from SAMPLES (2026-12-11).** Checked only in the
+  simulator (stub card). On the M8: copy a few WAVs into /L7/SAMPLES in
+  storage mode (a loop pack's file with an ACID chunk, one with "120bpm" in
+  its name, a plain 48 kHz one, a mono one, a one-shot, a long one over 2
+  minutes), press a key: "IMPORTING SAMPLE 1/N" in the hint line, then each is
+  an M sample (SHIFT+LEFT/RIGHT on a clip: last in the order), plays in time
+  and in tune, waveform drawn; the originals gone from the card. A big batch
+  (50+): how long it takes. At the start: the same with the progress under
+  the logo. A file the Mac copied leaves `._name.wav` next to it: skipped, but
+  check it isn't left behind confusing anything. On a FAT32 card and exFAT.
+
 - [ ] **Battery empty: saved and off (2026-11-06).** Never seen with a flat
   battery. On the M8 with the limit raised over a full battery's voltage and
   the switching off left out: the message's line on the log 15 s after the

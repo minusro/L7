@@ -3767,6 +3767,147 @@ for f in os.listdir("."):
     for (int i = 0; i < 40000; i++) serviceStorage();   // (the rest made while stopped, as before)
   }
 
+  printf("WAV files from elsewhere in SAMPLES: imported as M001 ... (any name, format and rate; the tempo from ACID, the name or a guess)\n");
+  {
+    if (transport.running) transportStop();
+    runUntilIdle();
+    flushHeaders();
+    flushScenes();
+    const std::string dir = simRoot + "/L7/SAMPLES/";
+    // A WAV file: frames of fn(frame, channel) in [-1, 1]; format 1 (PCM) or 3 (float); an ACID chunk (beats, tempo) if beats or tempo.
+    auto writeWav = [](const std::string &path, uint32_t rate, int bits, int format, int channels, uint32_t frames,
+                       double (*fn)(uint32_t, int), uint32_t acidBeats = 0, float acidTempo = 0) {
+      FILE *f = fopen(path.c_str(), "wb");
+      const int bps = bits / 8, align = bps * channels;
+      const uint32_t data = frames * align;
+      auto u32 = [f](uint32_t v) { fwrite(&v, 4, 1, f); };
+      auto u16 = [f](uint16_t v) { fwrite(&v, 2, 1, f); };
+      const bool acid = acidBeats || acidTempo;
+      fwrite("RIFF", 1, 4, f); u32(4 + 26 + 8 + (format == 0xFFFE ? 22 : 0) + 18 + (acid ? 32 : 0) + 8 + data); fwrite("WAVE", 1, 4, f);
+      fwrite("fmt ", 1, 4, f); u32(format == 0xFFFE ? 40 : 18);
+      u16(format == 0xFFFE ? 0xFFFE : format); u16(channels); u32(rate); u32(rate * align); u16(align); u16(bits);
+      u16(format == 0xFFFE ? 22 : 0);
+      if (format == 0xFFFE) { u16(bits); u32(3); u16(1); for (int i = 0; i < 14; i++) fputc(0, f); }   // (PCM sub-format)
+      fwrite("LIST", 1, 4, f); u32(9); fwrite("INFOabcde", 1, 9, f); fputc(0, f);   // (an odd-sized chunk to skip, padded)
+      if (acid) { fwrite("acid", 1, 4, f); u32(24); u32(0); u16(60); u16(0x8000); u32(0); u32(acidBeats); u16(4); u16(4); fwrite(&acidTempo, 4, 1, f); }
+      fwrite("data", 1, 4, f); u32(data);
+      for (uint32_t i = 0; i < frames; i++)
+        for (int c = 0; c < channels; c++) {
+          double v = fn(i, c);
+          if (format == 3) { float x = (float)v; fwrite(&x, 4, 1, f); }
+          else if (bits == 16) { int16_t x = (int16_t)lround(v * 32767); fwrite(&x, 2, 1, f); }
+          else if (bits == 24) { int32_t x = (int32_t)lround(v * 8388607); fwrite(&x, 3, 1, f); }
+          else if (bits == 8) fputc((int)lround(v * 127) + 128, f);
+        }
+      fclose(f);
+    };
+    // 1. 48 kHz 24-bit mono (extensible), 2 bars at 120 in its name: a 480 Hz sine, resampled.
+    writeWav(dir + "kick loop 120bpm.wav", 48000, 24, 0xFFFE, 1, 192000, [](uint32_t i, int) { return 0.5 * sin(2 * M_PI * 480 * i / 48000.0); });
+    // 2. 44.1 kHz 16-bit stereo, no tempo: 4 bars at a tenth slower than the clock (the nearest guess: 4 bars).
+    const uint32_t clockSpb = transport.pendingSpb ? transport.pendingSpb : transport.spb;
+    const uint32_t padFrames = (uint32_t)(16 * clockSpb * 1.1);
+    writeWav(dir + "Pad.WAV", 44100, 16, 1, 2, padFrames, [](uint32_t i, int c) { return c ? -((int)(i % 1000) - 500) / 1000.0 : ((int)(i % 1000) - 500) / 1000.0; });
+    // 3. float stereo with an ACID chunk: 8 beats at 90.
+    writeWav(dir + "acid.wav", 44100, 32, 3, 2, 8 * 29400, [](uint32_t i, int c) { return c ? 0.25 : 0.1 * ((i / 100) % 2); }, 8, 90.0f);
+    // 4. 2 beats at 120 (in its name): repeated to fill a bar.
+    writeWav(dir + "hat_bpm_120.wav", 44100, 16, 1, 2, 44100, [](uint32_t i, int) { return i < 100 ? 0.9 : 0.0; });
+    // 5. 8-bit, 22.05 kHz, 0.1 s: a short sound, a bar at the clock's tempo.
+    writeWav(dir + "click.wav", 22050, 8, 1, 1, 2205, [](uint32_t i, int) { return i < 50 ? 0.8 : 0.0; });
+    // 6. Not a WAV file: left as it is.
+    { FILE *f = fopen((dir + "notes.wav").c_str(), "wb"); fputs("not audio", f); fclose(f); }
+    // 7. One of L7's own under another name: just named so.
+    const uint32_t own = sampleAt(0);
+    char ownPath[64];
+    sampleFile(own, ownPath, sizeof ownPath);
+    SampleDetails ownD;
+    check(own && sampleDetails(own, ownD) && system(("cp '" + simRoot + ownPath + "' '" + dir + "my loop.wav'").c_str()) == 0,
+          "(the computer added 5 WAV files, a file that isn't one, and a copy of an L7 sample as \"my loop.wav\")");
+    const int before = (int)sampleCount();
+    const int loaded = projectCurrent();
+    storageForget();
+    scenesForget();
+    storageBegin([](const char *) {});
+    scenesBegin(simTempo, simSetTempo, loaded < 0 ? 0 : loaded, simNewTempo);
+    static std::vector<std::string> shown;
+    const int imported = importSamples([](const char *m) { shown.push_back(m); });
+    char m[300];
+    snprintf(m, sizeof m, "6 imported (%d), the samples %d now (%d before), progress shown (%zu: \"%s\" ... \"%s\")", imported, (int)sampleCount(), before,
+             shown.size(), shown.empty() ? "" : shown.front().c_str(), shown.empty() ? "" : shown.back().c_str());
+    check(imported == 6 && (int)sampleCount() == before + 6 && shown.size() == 7 && shown.back() == "Importing sample 7/7", m);
+    FILE *ls = popen(("ls " + dir + " | grep -v '^[A-L0-9]' | tr '\\n' ' '").c_str(), "r");
+    char line[400] = {};
+    if (ls) { if (!fgets(line, sizeof line, ls)) line[0] = 0; pclose(ls); }
+    snprintf(m, sizeof m, "the originals gone, the one that isn't a WAV left (%s)", line);
+    check(std::string(line) == "M001.wav M002.wav M003.wav M004.wav M005.wav M006.wav notes.wav ", m);
+    // Each one's details, found by its length.
+    bool last = true;
+    int found = 0;
+    for (int i = 0; i < (int)sampleCount(); i++) {
+      SampleDetails d;
+      const uint32_t id = sampleAt(i);
+      if (!sampleDetails(id, d) || d.name[0] != 'M') { last &= found == 0; continue; }
+      found++;
+      char p[64];
+      sampleFile(id, p, sizeof p);
+      FILE *f = fopen((simRoot + p).c_str(), "rb");
+      std::vector<int16_t> a(d.frames * 2);
+      fseek(f, WAV_DATA_OFFSET, SEEK_SET);
+      size_t got = fread(a.data(), 4, d.frames, f);
+      fclose(f);
+      std::vector<int16_t> o(ownD.frames * 2);
+      if (FILE *of = fopen((simRoot + ownPath).c_str(), "rb")) {
+        fseek(of, WAV_DATA_OFFSET, SEEK_SET);
+        if (fread(o.data(), 4, ownD.frames, of) != ownD.frames) o.clear();
+        fclose(of);
+      }
+      if (d.frames == ownD.frames && d.spb == ownD.spb && a == o) {
+        snprintf(m, sizeof m, "%s: the L7 sample, named so (%u frames, %u bars)", d.name, d.frames, d.loopBars);
+        check(d.loopBars == ownD.loopBars && got == d.frames, m);
+      } else if (d.spb == 22050 && d.loopBars == 2) {
+        double err = 0;
+        for (uint32_t k = 1000; k < 2000; k++) err = std::max(err, fabs(a[2 * k] - 0.5 * 32768 * sin(2 * M_PI * 480 * k / 44100.0)));
+        snprintf(m, sizeof m, "%s: 48 kHz 24-bit mono, 120 in its name: 2 bars at 120, %u frames, resampled (off by %.0f at most), both sides", d.name, d.frames, err);
+        check(d.frames == 176400 && err < 200 && a[2000] == a[2001], m);
+      } else if (d.spb == 29400) {
+        snprintf(m, sizeof m, "%s: float with ACID (8 beats at 90): 2 bars, %u frames, its values (%d %d)", d.name, d.frames, a[2 * 150], a[2 * 150 + 1]);
+        check(d.loopBars == 2 && d.frames == 235200 && a[2 * 150] == 3277 && a[2 * 150 + 1] == 8192, m);
+      } else if (d.spb == 22050 && d.loopBars == 1) {
+        snprintf(m, sizeof m, "%s: 2 beats at 120 (its name): repeated to a bar, %u frames (%d %d)", d.name, d.frames, a[2 * 50], a[2 * (44100 + 50)]);
+        check(d.frames == 88200 && a[2 * 50] > 29000 && a[2 * (44100 + 50)] == a[2 * 50] && a[2 * 200] == 0, m);
+      } else if (d.spb == clockSpb) {
+        snprintf(m, sizeof m, "%s: 0.1 s at 22 kHz 8-bit: a bar at the clock's tempo, the rest silent (%u frames)", d.name, d.frames);
+        check(d.loopBars == 1 && d.frames == 4 * clockSpb && a[2 * 20] > 25000 && a[2 * 500] == 0, m);
+      } else {
+        const uint32_t spb = (uint32_t)lround(padFrames / 16.0);
+        bool same = true;
+        for (uint32_t k = 0; k < 5000; k++) same &= a[2 * k] == (int16_t)lround(((int)(k % 1000) - 500) / 1000.0 * 32767) && a[2 * k + 1] == -a[2 * k];
+        snprintf(m, sizeof m, "%s: 16-bit stereo, no tempo: 4 bars (the guess), spb %u (%u), copied as it is (%d)", d.name, d.spb, spb, (int)same);
+        check(d.loopBars == 4 && d.spb == spb && d.frames == 16 * spb && same, m);
+      }
+    }
+    check(found == 6 && last, "6 M samples, last in the order (SHIFT+LEFT/RIGHT reaches them after every project's)");
+    int t = 0;
+    while (t < NUM_TRACKS && tracks[t].sample) t++;
+    bool stepped = false;
+    if (t < NUM_TRACKS) {
+      for (int i = 0; i < (int)sampleCount() + 2 && !stepped; i++) {
+        stepSample(t, 1);
+        runUntilIdle();
+        SampleDetails d;
+        stepped = tracks[t].sample && sampleDetails(tracks[t].sample, d) && d.name[0] == 'M' && tracks[t].loopBars == d.loopBars;
+      }
+    }
+    check(stepped, "SHIFT+RIGHT on an empty track gets to them, and one loads");
+    storageForget();
+    scenesForget();
+    storageBegin([](const char *) {});
+    scenesBegin(simTempo, simSetTempo, loaded < 0 ? 0 : loaded, simNewTempo);
+    const int again = importSamples(nullptr);
+    snprintf(m, sizeof m, "the next start: none imported again (%d), the same samples (%d)", again, (int)sampleCount());
+    check(again == 0 && (int)sampleCount() == before + 6, m);
+    std::system(("rm -f " + dir + "notes.wav").c_str());
+  }
+
   printf("random sessions\n");
   for (unsigned seed = 1; seed <= (argc > 1 ? atoi(argv[1]) : 5); seed++) fuzz(600, seed);
   for (auto &tr : tracks) tr.stretch = true;       // and one with every track stretched

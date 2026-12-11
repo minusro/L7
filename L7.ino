@@ -207,8 +207,9 @@ static void waitForCard() {
 // Back from storage mode, or another card put in: everything the app knew of
 // the card is dropped and read again, as at a start (the computer may have
 // changed any file; another card has other files); the menu stays as it was.
-// No card: waits for one.
-static void reloadFromCard() {
+// No card: waits for one. WAV files put in SAMPLES from elsewhere imported
+// (progress: messages for the screen; none: the serial log only).
+static void reloadFromCard(void (*progress)(const char *) = nullptr) {
   for (;;) {
     storageForget();
     scenesForget();
@@ -219,6 +220,7 @@ static void reloadFromCard() {
   beginSession();
   transport.spb = spbForBpm(bpm);
   scenesBegin([] { return bpm; }, loadTempo, sessionProject(), newProjectTempo);
+  importSamples(progress ? progress : +[](const char *msg) { Serial.println(msg); });
   if (DELETE_UNUSED_SAMPLES) deleteUnusedSamples();
 }
 
@@ -262,12 +264,14 @@ FLASHMEM void setup() {
   splashTick();
   transport.spb = spbForBpm(bpm);
   scenesBegin([] { return bpm; }, loadTempo, sessionProject(), newProjectTempo);
+  importSamples(progress);                         // WAV files put in SAMPLES from elsewhere
+  progress("");
   if (DELETE_UNUSED_SAMPLES) deleteUnusedSamples();   // recordings no project uses
   if (MIDI_OUT_ENABLED) midiBegin(board.midiOutBegin());
   if (MIDI_OUT_ENABLED && MIDI_IN_ENABLED) midiInBegin(board.midiInBegin());
   if (MIDI_OUT_ENABLED && MIDI_USB_ENABLED) midiUsbBegin();   // (the same clock over USB, in and out)
   usbDriveTick = [] { loopCount++; handlePowerButton(); };   // (storage mode's own loop)
-  usbDriveReload = reloadFromCard;
+  usbDriveReload = [] { reloadFromCard(usbDriveMessage); };   // (its imports' progress in the hint's place)
   usbDriveBegin();
   freezeTimer.priority(255);
   freezeTimer.begin(freezeCheck, 100000);

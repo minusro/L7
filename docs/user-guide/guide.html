@@ -189,11 +189,12 @@
 <p>In the menu, choose <b>STORAGE MODE</b>, then connect the M8 to your computer with a USB cable. The SD card mounts as a normal drive. The clock stops, and the screen shows the connection state.</p>
 <p>When you're done, eject the drive on the computer, or press any key on the M8. L7 reads the card again and you're back in the menu.</p>
 <div class="note">Always eject or press a key before unplugging. Files you add, rename or delete on the computer are picked up when you leave storage mode.</div>
+<p><b>Your own samples.</b> Copy WAV files into <code>/L7/SAMPLES</code> and L7 converts each one into a sample of its own when you leave storage mode (or at the next start), named <code>M001.wav</code>, <code>M002.wav</code> and so on. The original file is deleted. Any WAV works: mono or stereo, 8 to 32-bit or floating point, any sample rate. <span class="key">SHIFT</span> + <span class="key">LEFT</span> / <span class="key">RIGHT</span> on a clip reaches them after every project's recordings. Each one becomes whole bars at a tempo taken from the file's loop information (ACID), or a tempo in its name (<code>drums 120bpm.wav</code>), or else the number of bars that comes closest to the project's tempo. A sound shorter than half a bar becomes one bar with silence after it. A file L7 can't read stays where it is.</p>
 
 <h2>What's on the card</h2>
 <table>
   <tr><th>Folder</th><th>Contents</th></tr>
-  <tr><td><code>/L7/SAMPLES</code></td><td>Every recording, as a WAV file named <code>A001.wav</code>: the project letter and a number counting up within the project (001–999). Older recordings named like <code>A30012.wav</code> (with the track number) keep their names.</td></tr>
+  <tr><td><code>/L7/SAMPLES</code></td><td>Every recording, as a WAV file named <code>A001.wav</code>: the project letter and a number counting up within the project (001–999). Older recordings named like <code>A30012.wav</code> (with the track number) keep their names. WAV files you copy in yourself, with any name, become samples named <code>M001.wav</code>, <code>M002.wav</code> and so on (below).</td></tr>
   <tr><td><code>/L7/PROJECTS</code></td><td>The projects, <code>A.L7P</code> to <code>L.L7P</code>. An empty slot has no file.</td></tr>
   <tr><td><code>/L7/EXPORTS</code></td><td>The Ableton projects you exported.</td></tr>
   <tr><td><code>/L7/DATA</code></td><td>Everything else L7 needs, including about 180 MB of space kept ready for new recordings.</td></tr>
