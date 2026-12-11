@@ -42,6 +42,8 @@ bool arrowsMoved() { return true; }
 static uint8_t simSwitchKey = 0;                   // (an arrow held that switches screens: the peeps)
 bool screenSwitchPending() { return simSwitchKey != 0; }
 bool tempoNudging() { return false; }
+static bool simClockTranspose = false;             // (B+LEFT/RIGHT on the clock cell: the transpose shown)
+bool clockTransposeShown() { return simClockTranspose; }
 uint32_t lastTapMs() { return 0; }
 uint8_t mainKeys() { return board.keys(); }
 uint32_t menuCardPressMs() { return 0; }
@@ -365,6 +367,13 @@ int main(int argc, char **argv) {
   setMasterBalance(6);
   board.heldKeys = m8::BTN_OPT;
   render(out + "/ui_status_master.png");
+  simClockTranspose = true;                        // B+RIGHT / LEFT: the transpose instead
+  for (int semis : {0, 2, -11, 12}) {
+    setTranspose(semis);
+    render(out + "/ui_status_transpose_" + std::to_string(semis) + ".png");
+  }
+  setTranspose(0);
+  simClockTranspose = false;
   board.heldKeys = 0;
   setMasterVolume(MASTER_VOLUME_UNITY);
   setMasterBalance(0);

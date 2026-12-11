@@ -100,6 +100,37 @@ FLASHMEM static void drawMasterVolume(bool full) {   // (flash: RAM1 is full)
   }
 }
 
+// The transpose (B held on the clock cell, LEFT/RIGHT pressed since: input.h
+// clockTransposeShown()), in the master volume's place: the semitones and the
+// keys a clip recorded in C major / A minor is in then, "+2 DM Bm", in the
+// accent colour, centred, a space's width between the parts (4 blocks; down to
+// 2 where that wouldn't fit a block inside the border: "-11 C#M A#m").
+FLASHMEM static void drawTranspose(bool full) {
+  static int shownSemis = 1000;
+  const int semis = transpose();
+  if (!full && semis == shownSemis) return;
+  shownSemis = semis;
+  auto &t = board.tft();
+  const int top = rowTop(STATUS_ROW);
+  const uint16_t G = rowGround(STATUS_ROW);
+  t.fillRect(CLOCK_BOX.x + PX, top + PX, CLOCK_BOX.w - 2 * PX, STATUS_H - 2 * PX, G);   // (inside the border)
+  char parts[3][8];
+  snprintf(parts[0], sizeof parts[0], semis > 0 ? "+%d" : "%d", semis);
+  const char *keys = transposeKey(semis), *space = strchr(keys, ' ');
+  snprintf(parts[1], sizeof parts[1], "%.*s", (int)(space - keys), keys);
+  snprintf(parts[2], sizeof parts[2], "%s", space + 1);
+  int text = 0;
+  for (auto &p : parts) text += textWidth(p);
+  int gap = 4 * PX;                                // (a space's width; less where it wouldn't fit a block inside the border)
+  while (gap > 2 * PX && text + 2 * gap > CLOCK_BOX.w - 4 * PX) gap -= PX;
+  const int GAP = gap, w = text + 2 * gap;
+  int x = CLOCK_BOX.x + (CLOCK_BOX.w - w) / 2 / PX * PX, y = top + (STATUS_H - FONT_H) / 2 / PX * PX;
+  for (auto &p : parts) {
+    drawText(x, y, p, ACCENT, G);
+    x += textWidth(p) + GAP;
+  }
+}
+
 // A cell's border (the frame), each side in its colour (borderAt(): the
 // two cells share the side between them).
 static void drawFrame(int cell) {
@@ -207,15 +238,19 @@ FLASHMEM void drawStatus() {                    // (flash: RAM1 is full; the sta
     drawText(numRight - w, textY, text, numInk, G);
   }
 
-  // The clock, or the master volume while B is held on its cell (A too or not).
-  static bool shownVolume = false;
+  // The clock, or the master volume while B is held on its cell (A too or
+  // not), or the transpose instead once LEFT/RIGHT are pressed (UP/DOWN: the
+  // volume again).
+  static int shownVolume = 0;                      // (0: the clock; 1: the volume; 2: the transpose)
   bool volume = cell == CLOCK_CELL && bArrows();   // (A held too or not)
   if (volume) {
-    drawMasterVolume(!shownVolume || cleared);
-    shownVolume = true;
+    const int mode = clockTransposeShown() ? 2 : 1;
+    if (mode == 2) drawTranspose(shownVolume != 2 || cleared);
+    else drawMasterVolume(shownVolume != 1 || cleared);
+    shownVolume = mode;
   } else if (shownVolume) {
     t.fillRect(CLOCK_BOX.x + PX, top + PX, CLOCK_BOX.w - 2 * PX, STATUS_H - 2 * PX, G);   // (the clock again)
-    shownVolume = false;
+    shownVolume = 0;
   }
   noInterrupts();
   int32_t beat = transport.beat - transportOrigin();   // (from a project switch's bar line)

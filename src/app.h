@@ -25,7 +25,9 @@ void followTempo(uint32_t spb, float shownBpm);
 float newProjectTempo();                 // the last tempo set by hand (saved with the session; first 120)
 // The master volume a step up (by 1) or down (-1); saved with the session.
 void stepMasterVolume(int by);
-void stepMasterBalance(int by);                  // the master balance a step right (1) or left (-1); saved too
+void stepMasterBalance(int by);
+void stepTranspose(int by);                        // the transpose a semitone up (1) or down (-1), stopping at ±12; the project keeps it
+const char *transposeKey(int semitones);           // the keys a clip recorded in C major / A minor is in, transposed: "C#M A#m"                  // the master balance a step right (1) or left (-1); saved too
 // The metronome (saved with the session): off or on, while the clock runs;
 // off, it still clicks in a project with no clips (none on its tracks or in
 // any of its scenes, projectHasClips()) while the "empty project click"

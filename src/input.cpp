@@ -11,6 +11,11 @@ static constexpr uint32_t DOUBLE_TAP_MS = 200;      // two taps of a key this cl
 static constexpr uint32_t TRIPLE_TAP_MS = 200;      // SHIFT+UP/DOWN's three quick taps: each this close to the last
 static constexpr uint32_t EDGE_HOLD_MS = 350;       // SHIFT+UP/DOWN's second tap held this long: to the list's end
 
+// B on the clock cell: LEFT/RIGHT the transpose, shown instead of the master
+// volume from then on; UP/DOWN the volume, shown again; a fresh B: the volume.
+static bool clockTransposeView = false;
+bool clockTransposeShown() { return clockTransposeView; }
+
 // The selected track's current cell back to its defaults: the whole loop as
 // the range, the filter open, volume at unity and balance centred.
 static void resetCell() {
@@ -581,6 +586,7 @@ FLASHMEM static void onKeys(uint8_t keys, uint8_t pressed, bool repeat) {   // (
   // The arrows' modifier (exclusive: the one pressed last; ui.h arrowModifier()).
   const bool shiftA = arrowModifier() == m8::BTN_SHIFT, optA = arrowModifier() == m8::BTN_OPT;
   if (pressed & m8::BTN_OPT) optFirst = !(shift && !(pressed & m8::BTN_SHIFT));
+  if (pressed & m8::BTN_OPT) clockTransposeView = false;   // (B again on the clock cell: the master volume first)
   if (pressed & m8::BTN_SHIFT) optFirst = opt && !(pressed & m8::BTN_OPT);
   if (pressed & m8::BTN_EDIT) editAfterOpt = opt && !(pressed & m8::BTN_OPT);
   // LEFT+RIGHT (switchHold()): the second one pressed within LR_WINDOW_MS of
@@ -917,13 +923,13 @@ FLASHMEM static void onKeys(uint8_t keys, uint8_t pressed, bool repeat) {   // (
         long tenths = lroundf(bpm * 10);
         if (pressed & m8::BTN_UP) setTempo(tenths / 10 + 1);
         if (pressed & m8::BTN_DOWN) setTempo((tenths + 9) / 10 - 1);
-      } else if (onClock) {                          // the master volume (UP/DOWN) and balance (LEFT/RIGHT), a step at a time
+      } else if (onClock) {                          // the master volume (UP/DOWN) and the transpose (LEFT/RIGHT), a step at a time
+        if (pressed & (m8::BTN_UP | m8::BTN_DOWN)) clockTransposeView = false;   // (each shown as it's changed)
+        if (pressed & (m8::BTN_LEFT | m8::BTN_RIGHT)) clockTransposeView = true;
         if (pressed & m8::BTN_DOWN) stepMasterVolume(-1);
-        // (UP at full volume, panned: the balance a step back to the centre, the far side a line more.)
-        if (pressed & m8::BTN_UP) masterVolume() >= MASTER_VOLUME_MAX && masterBalance() ? stepMasterBalance(masterBalance() > 0 ? -1 : 1) : stepMasterVolume(1);
-        // (Balance all the way one side, that way again: the volume up a step.)
-        if (pressed & m8::BTN_LEFT) masterBalance() <= -MASTER_BALANCE_MAX ? stepMasterVolume(1) : stepMasterBalance(-1);
-        if (pressed & m8::BTN_RIGHT) masterBalance() >= MASTER_BALANCE_MAX ? stepMasterVolume(1) : stepMasterBalance(1);
+        if (pressed & m8::BTN_UP) stepMasterVolume(1);
+        if (pressed & m8::BTN_LEFT) stepTranspose(-1);   // (a semitone; stopping at -12 / +12)
+        if (pressed & m8::BTN_RIGHT) stepTranspose(1);
       }
     } else if ((pressed & (m8::BTN_UP | m8::BTN_DOWN)) && !recordingOn(selected) && recordQueued() != selected &&
                (keys & m8::BTN_EDIT) && editAfterOpt && hasClip(selected)) {

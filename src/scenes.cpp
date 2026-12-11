@@ -34,14 +34,19 @@ struct SceneList {
   // balance + 32 (MASTER_KEPT not there: not kept yet, older files, where
   // these 2 bytes held the tempo its last recording was made at, before each
   // scene kept its own, and before that a master volume and a spare).
+  // Branch transpose: MASTER_KEPT_T, the volume's step << 6, the transpose +
+  // 32 (the balance always centred); MASTER_KEPT: from before, the volume
+  // kept, the transpose 0 (main's firmware takes MASTER_KEPT_T as not kept:
+  // the volume playing then).
   uint16_t master;
   uint16_t tempo10;                              // the project's tempo, tenths of a BPM (0: not kept yet, older files)
 };
+static constexpr uint16_t MASTER_KEPT_T = 0xC000;   // (the branch's: with the transpose; no tempo's tenths reach it)
 static constexpr uint16_t MASTER_KEPT = 0xD000;   // (no tempo's tenths reach it)
 static constexpr uint16_t MASTER_KEPT_11 = 0xE000;   // (kept on a scale before: 1.875 dB steps to 11, 100 %, then ~1.1 dB)
 static constexpr uint16_t MASTER_KEPT_OLD = 0xF000;   // (and before that: 1.875 dB steps, 17 100 %)
-static uint16_t masterOf(int volume, int balance) { return MASTER_KEPT | volume << 6 | (balance + 32); }
-static_assert(MASTER_VOLUME_MAX < 32 && MASTER_BALANCE_MAX < 32, "the master volume and balance fit their bits");
+static uint16_t masterOf(int volume, int transposed) { return MASTER_KEPT_T | volume << 6 | (transposed + 32); }
+static_assert(MASTER_VOLUME_MAX < 32 && TRANSPOSE_MAX < 32, "the master volume and transpose fit their bits");
 static constexpr uint32_t BLOCK = 512;
 static constexpr uint64_t FILE_BYTES = BLOCK * (1 + (uint64_t)LIST_SLOTS);
 static_assert(sizeof(SceneList) <= BLOCK && sizeof(SceneInfo) <= BLOCK, "a block each");
@@ -478,7 +483,7 @@ static SceneList newList() {
   memcpy(l.magic, "M8SL", 4);
   l.version = 1;
   l.tempo10 = tenths(newTempo ? newTempo() : 120.0f);   // a new project: the last tempo set by hand
-  l.master = masterOf(MASTER_VOLUME_UNITY, 0);     // (and the master volume at 100 %, centred)
+  l.master = masterOf(MASTER_VOLUME_UNITY, 0);     // (and the master volume at 100 %, not transposed)
   return l;
 }
 
@@ -654,14 +659,18 @@ FLASHMEM static bool openAs(int p, bool apply_) {
   if (kept == MASTER_KEPT_OLD || kept == MASTER_KEPT_11) {   // (a scale before: converted by level)
     const int v = list.master >> 6 & 31;
     const float db = kept == MASTER_KEPT_OLD ? (v - 17) * 1.875f : (v - 11) * (v > 11 ? 12.0412f / 11 : 1.875f);
-    list.master = masterOf(v ? masterStepForDb(db) : 0, (list.master & 63) - 32);
+    list.master = masterOf(v ? masterStepForDb(db) : 0, 0);
     listDirty = true;
-  } else if ((list.master & 0xF000) != MASTER_KEPT) {
-    list.master = masterOf(masterVolume(), masterBalance());
+  } else if (kept == MASTER_KEPT) {               // (kept before the transpose: its volume, not transposed)
+    list.master = masterOf(list.master >> 6 & 31, 0);
+    listDirty = true;
+  } else if (kept != MASTER_KEPT_T) {
+    list.master = masterOf(masterVolume(), 0);
     listDirty = true;
   }
   setMasterVolume(list.master >> 6 & 31);
-  setMasterBalance((list.master & 63) - 32);
+  setMasterBalance(0);
+  setTranspose((list.master & 63) - 32);
   loading = true;                                 // (the scene's units go on as they are)
   if (apply_) apply(s, false, true, tempo);       // from 1.1.1
   else setTempo(tempo);
@@ -729,7 +738,7 @@ float sceneSavedTempo() {
 }
 
 void projectMasterChanged() {
-  const uint16_t m = masterOf(masterVolume(), masterBalance());
+  const uint16_t m = masterOf(masterVolume(), transpose());
   if (m == list.master) return;
   list.master = m;
   listDirty = true;

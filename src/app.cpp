@@ -68,6 +68,16 @@ void stepMasterBalance(int by) {
   projectMasterChanged();
   changedMs = millis();
 }
+// ---- Transpose (engine.h): each project's own, kept with its master volume (scenes.cpp).
+void stepTranspose(int by) {
+  setTranspose(transpose() + by);
+  projectMasterChanged();
+}
+const char *transposeKey(int semitones) {
+  static const char *const KEYS[12] = {"CM Am", "C#M A#m", "DM Bm", "D#M Cm", "EM C#m", "FM Dm",
+                                       "F#M D#m", "GM Em", "G#M Fm", "AM F#m", "A#M Gm", "BM G#m"};
+  return KEYS[((semitones % 12) + 12) % 12];
+}
 
 
 // ---- Metronome (app.h)

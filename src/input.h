@@ -15,6 +15,7 @@ extern uint32_t stepFlashAt;             // the step offset's last tap (millis()
 extern int stepFlashTrack;               // its track         // millis() of the last sample step (SHIFT+LEFT/RIGHT; 0: none)                  // its ms flashed white a moment (the held steps starting, a tap taken)
 int32_t clipRotatePending(int t);        // its turn while held (frames; not heard yet), track t's (0: none)
 int32_t clipRotatePendingSteps(int t);   // of it, whole quarter beats (the step offset; taps)
+bool clockTransposeShown();              // B held on the clock cell, LEFT/RIGHT pressed since (not UP/DOWN): the transpose shown, not the master volume
 bool tempoNudging();                     // SHIFT+LEFT/RIGHT held on the status row, no external clock: the clock nudged faster / slower
 bool screenSwitchPending();              // an arrow is held that goes to the other screen once let go (the selection frame hidden meanwhile)
 uint8_t screenSwitchKey();               // that arrow (0: none); the looper's edge mark shows it
