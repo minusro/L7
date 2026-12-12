@@ -682,7 +682,7 @@ bool projectInfo(int p, int &scenes, float &tempo, int &current) {
   return true;
 }
 
-// A scene's saved tempo, or 0 (none): one saved under the wider range before
+// A scene's saved tempo, or 0 (none): one saved under the wider range once
 // (30-300) brought into today's.
 static float savedTempo(float b) {
   return b >= 30 && b <= 300 ? constrain(b, MIN_BPM, MAX_BPM) : 0;

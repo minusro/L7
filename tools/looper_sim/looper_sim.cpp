@@ -2471,6 +2471,33 @@ for f in os.listdir("."):
     checkSync(4, "the clip at its average tempo in step with the clock");
   }
 
+  printf("the slowest tempo, 30 BPM: a recording's 16 bars, played there and at the fastest\n");
+  {
+    char m[200];
+    for (int t = 0; t < NUM_TRACKS; t++) if (tracks[t].state != TrackState::Empty) clearTrack(t);
+    simSetTempo(MIN_BPM);
+    if (!transport.running) transportStart();
+    runBeats(2);
+    check(transport.spb == spbForBpm(30), "the clock at 30");
+    recordPress(4);                                  // (never stopped: to the longest)
+    for (int i = 0; i < 400000 && recording.mode != Recording::Running; i++) block();
+    for (int i = 0; i < 400000 && recording.mode != Recording::Idle; i++) block();
+    const Track &tr = tracks[4];
+    snprintf(m, sizeof m, "stopped by itself at 16 bars (%u), %u frames, all in the file's room (%u)", tr.loopBars, tr.recordedFrames, MAX_REC_FRAMES);
+    check(recording.mode == Recording::Idle && tr.loopBars == 16 && tr.recordedFrames == 64 * spbForBpm(30) && tr.recordedFrames <= MAX_REC_FRAMES, m);
+    runBeats(4);
+    checkSync(4, "in step with the clock at 30");
+    const uint32_t under = tr.underruns;
+    simSetTempo(MAX_BPM);
+    runBeats(16);
+    checkSync(4, "in step at 240 (8x)");
+    snprintf(m, sizeof m, "no underruns at 8x (%u)", tr.underruns - under);
+    check(tr.underruns == under, m);
+    clearTrack(4);
+    simSetTempo(120);
+    runBeats(2);
+  }
+
   printf("following an external MIDI clock (jittering up to 0.6 ms): its tempo, Start, its beat, a tempo change, Stop\n");
   {
     if (transport.running) transportStop();
@@ -2552,7 +2579,8 @@ for f in os.listdir("."):
     {                                                // B+DOWN: ours theirs halved, from their next beat; B+UP: back
       measure = false;
       check(!midiScale(1), "B+UP following MIDI at 133.5: refused (267, over the clock's range)");
-      check(midiScale(-1) && !midiScale(-1), "B+DOWN following MIDI: halved (66.75), again refused (33.4, under the clock's range)");
+      check(midiScale(-1) && midiScale(-1) && !midiScale(-1) && midiScale(1),
+            "B+DOWN following MIDI: halved (66.75), again (33.4), again refused (16.7, under the clock's range), B+UP: back to half");
       mult = 0.5;
       runCounted(4);
       measure = true; worst = 0;

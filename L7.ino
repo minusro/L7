@@ -15,7 +15,7 @@
 //     starts on the bar line just passed (pressed within ~250 ms of it) or
 //     the next one
 //   * changing the tempo time-stretches the loops, keeping their pitch
-//     (60-240 BPM, whatever they were recorded at)
+//     (30-240 BPM, whatever they were recorded at)
 //   * each track loops a range of its recording: any start beat, 1 beat up to
 //     the whole loop, possibly across the loop's end
 //   * scenes: snapshots of all tracks and the tempo, switched without gaps

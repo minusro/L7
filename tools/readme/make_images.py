@@ -55,7 +55,7 @@ def annotated(f):
         ("Track button", "filled: playing, outlined: muted", "R", 390, (310, 165)),
         ("Action button", "what A will do", "R", 480, (307, 228)),
         ("Clock", "bar . beat . step", "BL", 820, (160, 228)),
-        ("Tempo", "60-240 BPM", "BR", 900, (250, 228)),
+        ("Tempo", "30-240 BPM", "BR", 900, (250, 228)),
     ]
     for label, note, side, at, (px, py) in notes:
         sx, sy = X + px * 2, Y + py * 2

@@ -6,6 +6,14 @@ checked, or turn it into a fix.
 
 ## To check
 
+- [ ] **Tempo down to 30 BPM (2026-12-12, was 60).** Checked only in the
+  simulator. On the M8: by hand down to 30.0; a MIDI clock and audio follow
+  halved to under 60; loops recorded at 30 played at 240 (8x: the most the
+  card has to read; several tracks at once, no dropouts in the serial log's
+  underruns) and the other way round; a recording at 30 stops by itself at 16
+  bars. Known: slowing the clock under 60 while recording, past 16 bars: the
+  loop is cut to its first 16 (`maxBarsNow()` goes by the tempo at the stop).
+
 - [ ] **Importing WAV files from SAMPLES (2026-12-11).** Checked only in the
   simulator (stub card). On the M8: copy a few WAVs into /L7/SAMPLES in
   storage mode (a loop pack's file with an ACID chunk, one with "120bpm" in
@@ -471,7 +479,7 @@ checked, or turn it into a fix.
 - SHIFT held: SHIFT+UP to N+1* (or triple tap to 0* / N+1*): only the label moves until SHIFT is let go, then it switches on the next beat.
 - Master meter (B held on the clock cell): drive the mix into the limiter: grey lines (the unlimited level, through the master volume) past the white ones (the limited output), falling back as it lets go; turning the master volume down moves both.
 - Scene changes now switch on the next beat (≥150 ms ahead), not the bar line; project loads while playing still on the bar line. Listen for clean switches mid-bar (loops keep their distance from their start points, the clock runs on).
-- Master volume: 22 lines, 100 % at line 16 (about three quarters lit), even ~2.0 dB steps (the meter's) up to 400 %; a session or project saved on the scales before comes back at the same level. Tempo 60-240 BPM (2026-10-22, was 30-300; tap, B+UP, MIDI clock, audio follow doubling refused past it): playback, recording, MIDI out, the tempo label (240.0, 60.0). A project with scenes saved outside it: loads them at 60 / 240.
+- Master volume: 22 lines, 100 % at line 16 (about three quarters lit), even ~2.0 dB steps (the meter's) up to 400 %; a session or project saved on the scales before comes back at the same level. Tempo 30-240 BPM (2026-12-12, was 60-240; tap, B+UP, MIDI clock, audio follow doubling refused past it): playback, recording, MIDI out, the tempo label (240.0, 30.0). A project with scenes saved over it (up to 300 once): loads them at 240.
 - Master volume per project: set it in one project, load another (its own; a new one at 100 %), back again, power cycle. Projects from before take the volume playing when first loaded.
 - Defrag samples (settings, after a delete's message goes): on a well-used card: the bar by bytes, then DEFRAGGED N (N, M NO ROOM); recordings play as before, the tracks on them too; pull the power during one: the recording back at the next start, no .NEW/.OLD left in SAMPLES. On exFAT, files a computer copied over are all rewritten the first time. Takes a while for many large files.
 - Card hot swap (stopped): take the card out: INSERT AN SD CARD; put another in: its projects and samples load (a blank card: a fresh /L7). Swap during storage mode: the drive goes away, the new one mounts. Enter storage mode after a swap: the new card shows (the bug: connected, no drive; then a lock-up). Start with no card: the screen waits, then starts.
